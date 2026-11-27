@@ -513,6 +513,7 @@ async def send_message(
                             is_admin=current_user.is_admin,
                             answer_policy=req.answer_policy,
                             token_sink=token_sink,
+                            record_history=True,
                         )
                     )
                 finally:
@@ -692,6 +693,7 @@ async def send_message(
                 owner_user_id=current_user.user_id,
                 is_admin=current_user.is_admin,
                 answer_policy=req.answer_policy,
+                record_history=True,
             )
         )
     except AskBudgetExceededError as exc:
@@ -1020,6 +1022,7 @@ async def regenerate_message(
                 owner_user_id=current_user.user_id,
                 is_admin=current_user.is_admin,
                 answer_policy="grounded_plus_web",
+                record_history=True,
             )
         )
     except AskBudgetExceededError as exc:

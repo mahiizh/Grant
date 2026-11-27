@@ -8,11 +8,13 @@ co-occurrence filters are honored.
 """
 
 import uuid
+from pathlib import Path
 
 import pytest
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select
 
+from app.api.routes.query import get_orchestrator, set_orchestrator
 from app.core.acl import ACLScope
 from app.db.models import EntityMentionRecord, EntityRecord
 from app.db.postgres import get_session
@@ -20,6 +22,7 @@ from app.history.service import QueryHistoryService
 from app.indexing.outbox_worker import OutboxWorker
 from app.ingestion.pipeline import IngestionPipeline
 from app.main import app
+from tests.fakes.hermetic import build_hermetic_orchestrator, load_corpus_chunks
 
 pytestmark = pytest.mark.integration
 
@@ -164,3 +167,81 @@ async def test_step7_graph_ui_endpoints_and_filters() -> None:
         assert bob_chunks.json()["chunks"] == []
         bob_detail = await client.get(f"/api/v1/graph/queries/{query_id}", headers=bob)
         assert bob_detail.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_thread_question_creates_query_node_visible_in_graph(tmp_path: Path) -> None:
+    """A thread turn must write Query/Answer history just like POST /query."""
+    suffix = uuid.uuid4().hex[:10]
+    content = (
+        f"# Thread Graph Ledger {suffix}\n\n"
+        "Aurora Key protects the Data Platform Team gateway in Qdrant. "
+        "Step Seven Beacon syncs PostgreSQL and Qdrant.\n"
+    )
+    corpus_dir = tmp_path / "thread-corpus"
+    corpus_dir.mkdir()
+    (corpus_dir / "thread_ledger.md").write_text(content, encoding="utf-8")
+
+    async with get_session() as session:
+        await IngestionPipeline.ingest_text(
+            session=session,
+            content=content,
+            source_uri=f"step7://thread-graph/{suffix}.md",
+            owner_user_id=ALICE,
+            use_gliner=False,
+        )
+        await session.commit()
+    assert await _drain_outbox() > 0
+
+    orchestrator, _ = build_hermetic_orchestrator(load_corpus_chunks(corpus_dir))
+    # The route asks for history explicitly; point the fake orchestrator at the
+    # real isolated-store history service instead of its in-memory fake.
+    orchestrator._query_history = None
+    orchestrator.record_history = True
+    orchestrator.defer_cache_history = False
+    previous_orchestrator = get_orchestrator()
+    set_orchestrator(orchestrator)
+
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            alice = {"X-Dev-User": "alice"}
+            bob = {"X-Dev-User": "bob"}
+            created = await client.post(
+                "/api/v1/threads",
+                json={"title": f"Graph thread {suffix}"},
+                headers=alice,
+            )
+            assert created.status_code == 201
+            thread_id = created.json()["thread_id"]
+
+            question = f"What protects the Step Seven gateway {suffix}?"
+            message = await client.post(
+                f"/api/v1/threads/{thread_id}/messages",
+                json={"content": question, "answer_policy": "grounded_only"},
+                headers=alice,
+            )
+            assert message.status_code == 200
+            query_id = message.json()["query_id"]
+            answer_id = message.json()["answer_id"]
+            assert query_id and answer_id
+    finally:
+        set_orchestrator(previous_orchestrator)
+
+    assert await _drain_outbox() > 0
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        alice_graph = await client.get("/api/v1/graph", params={"limit": 1000}, headers={"X-Dev-User": "alice"})
+        assert alice_graph.status_code == 200
+        query_nodes = {
+            node["id"]: node
+            for node in alice_graph.json()["nodes"]
+            if node["node_kind"] == "query"
+        }
+        assert query_id in query_nodes
+        assert query_nodes[query_id]["name"] == question
+
+        bob_graph = await client.get("/api/v1/graph", params={"limit": 1000}, headers={"X-Dev-User": "bob"})
+        assert bob_graph.status_code == 200
+        assert query_id not in {
+            node["id"] for node in bob_graph.json()["nodes"] if node["node_kind"] == "query"
+        }

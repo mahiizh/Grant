@@ -95,6 +95,11 @@ async def test_threads_crud_and_messages(client: AsyncClient) -> None:
     assert isinstance(turn1["answer_path"], list) and turn1["answer_path"]
     assert isinstance(turn1["top_score"], float)
     assert isinstance(turn1["stage_timings_ms"], dict)
+    # Thread turns record query/answer history exactly like /query does.
+    history_calls = getattr(query_route.get_orchestrator().query_history, "calls", [])
+    assert len(history_calls) == 1
+    assert turn1["query_id"] == history_calls[0]["query_id"]
+    assert turn1["answer_id"] == history_calls[0]["answer_id"]
 
     # 5. Post message Turn 2 (with pronouns)
     res = await client.post(
@@ -136,6 +141,9 @@ async def test_threads_crud_and_messages(client: AsyncClient) -> None:
     # Archived generations keep their answer metadata too.
     assert regen["generations"][0]["source"] in {"docs", "web", "model", "abstain"}
     assert isinstance(regen["generations"][0]["answer_path"], list)
+    history_calls = getattr(query_route.get_orchestrator().query_history, "calls", [])
+    assert len(history_calls) == 3  # turn 1, turn 2, regenerate
+    assert regen["query_id"] == history_calls[2]["query_id"]
 
     # 9. Get thread details
     res = await client.get(f"/api/v1/threads/{thread_id}")

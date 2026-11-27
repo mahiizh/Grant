@@ -106,6 +106,7 @@ async def query_pipeline(
                 owner_user_id=current_user.user_id,
                 answer_policy=request.answer_policy,
                 force_web=request.force_web,
+                record_history=True,
             )
         )
     except AskBudgetExceededError as exc:
@@ -152,6 +153,7 @@ async def query_pipeline_stream(
                         answer_policy=request.answer_policy,
                         force_web=request.force_web,
                         token_sink=token_sink,
+                        record_history=True,
                     )
                 )
             finally:

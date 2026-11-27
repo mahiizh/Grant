@@ -1,5 +1,6 @@
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 from app.core.acl import ACLScope
 from app.domain import Chunk, Entity, Relation
@@ -24,6 +25,20 @@ def _scope_for(metadata: dict[str, object]) -> ACLScope:
     if shared and str(shared).lower() != "public":
         return ACLScope.shared(str(shared))
     return ACLScope.public()
+
+
+class FakeQueryHistory:
+    """In-memory query/answer recorder for API tests that use a fake orchestrator."""
+
+    def __init__(self) -> None:
+        self.calls: list[dict[str, Any]] = []
+
+    async def record(self, **kwargs: Any) -> tuple[str, str]:
+        index = len(self.calls) + 1
+        query_id = f"qry-fake-{index:04d}"
+        answer_id = f"ans-fake-{index:04d}"
+        self.calls.append({"query_id": query_id, "answer_id": answer_id, **kwargs})
+        return query_id, answer_id
 
 
 def load_corpus_chunks(corpus_dir: Path | str) -> list[Chunk]:
@@ -87,5 +102,6 @@ def build_hermetic_orchestrator(
         graph_retriever=graph,  # type: ignore[arg-type]
         exact_cache=FakeExactCache(),  # type: ignore[arg-type]
         model_gateway=FakeModelGateway(),
+        query_history=FakeQueryHistory(),  # type: ignore[arg-type]
     )
     return orchestrator, materialized

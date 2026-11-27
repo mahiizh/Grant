@@ -979,8 +979,10 @@ class RAGOrchestrator:
         is_admin: bool = False,
         answer_policy: AnswerPolicy | None = None,
         token_sink: Callable[[str], None] | None = None,
+        record_history: bool | None = None,
     ) -> RAGState:
         """Run the workflow, collect stage timings, and persist answer metadata."""
+        should_record_history = self.record_history if record_history is None else record_history
         _timings, token = start_stage_timings()
         policy: AnswerPolicy = answer_policy or "grounded_only"
         final_state: RAGState = {}
@@ -1002,7 +1004,7 @@ class RAGOrchestrator:
             # the answer path itself. Synchronous persistence is included in the
             # response snapshot; deferred cache-hit persistence is not.
             persisted_timings = timing_snapshot()
-            if self.record_history and not retrieval_only:
+            if should_record_history and not retrieval_only:
                 metadata = build_answer_metadata(final_state, stage_timings_ms=persisted_timings)
                 record_kwargs: dict[str, Any] = {
                     "session": None,
