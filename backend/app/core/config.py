@@ -145,6 +145,8 @@ class Settings(BaseSettings):
         default_factory=lambda: [
             "the organization",
             "organization",
+            "author",
+            "access",
             "supplier",
             "suppliers",
             "documented information",

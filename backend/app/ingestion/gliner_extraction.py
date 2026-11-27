@@ -36,14 +36,104 @@ def _norm_text(value: str) -> str:
     return re.sub(r"\s+", " ", value.strip().lower())
 
 
-def _is_stopped(text: str, stoplist: set[str]) -> bool:
+# Only standalone section numbers are dropped; standards such as ISO 31000:2018
+# stay intact because they do not fully match these patterns.
+_SECTION_REF_RE = re.compile(r"^\d+(?:\.\d+)*$")
+_MONTHS = (
+    r"jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|"
+    r"jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?"
+)
+_DATE_RE = re.compile(
+    rf"^(?:"
+    rf"\d{{4}}[-/]\d{{1,2}}(?:[-/]\d{{1,2}})?"
+    rf"|\d{{1,2}}[-/]\d{{1,2}}[-/]\d{{2,4}}"
+    rf"|(?:{_MONTHS})\.?\s+\d{{1,2}}(?:st|nd|rd|th)?,?\s+\d{{4}}"
+    rf"|\d{{1,2}}(?:st|nd|rd|th)?\s+(?:{_MONTHS})\.?,?\s+\d{{4}}"
+    rf")$",
+    re.IGNORECASE,
+)
+_PROPER_NOUN_ALLOWED_LOWER = {
+    "and",
+    "de",
+    "del",
+    "der",
+    "des",
+    "die",
+    "du",
+    "for",
+    "la",
+    "le",
+    "of",
+    "the",
+    "van",
+    "von",
+}
+# Conservative heading-only list: these are common non-English section labels in
+# standards documents. Ordinary prose is never filtered by language.
+_NON_ENGLISH_HEADINGS = {
+    "anforderungen",
+    "domaine d'application",
+    "exigences",
+    "geltungsbereich",
+    "introducción",
+    "portée",
+    "portee",
+    "referenzen",
+    "responsabilités",
+    "références",
+    "termes et définitions",
+    "verantwortlichkeiten",
+    "zweck",
+}
+
+
+def _has_proper_noun_shape(text: str) -> bool:
+    """Require a capitalized leading token for PERSON/ORGANIZATION candidates."""
+    tokens = re.findall(r"[A-Za-zÀ-ÖØ-öø-ÿ]+", text)
+    if not tokens or not tokens[0][0].isupper():
+        return False
+    return all(
+        token[0].isupper() or token.lower() in _PROPER_NOUN_ALLOWED_LOWER
+        for token in tokens[1:]
+    )
+
+
+def _is_non_english_heading(text: str, window: str) -> bool:
+    """Drop non-English/mojibake candidates only when they stand alone as headings."""
+    if not window:
+        return False
+    candidate = _norm_text(text)
+    for raw_line in window.splitlines():
+        line = re.sub(r"^#{1,6}\s*", "", raw_line.strip()).strip().rstrip(":")
+        if _norm_text(line) != candidate:
+            continue
+        if candidate in _NON_ENGLISH_HEADINGS:
+            return True
+        if not any(char.isascii() and char.isalpha() for char in line):
+            return True
+    return False
+
+
+def _is_stopped(
+    text: str,
+    stoplist: set[str],
+    *,
+    label: str = "",
+    window: str = "",
+) -> bool:
     norm = _norm_text(text)
     if not norm or len(norm) < 3 or norm.isdigit():
+        return True
+    if _SECTION_REF_RE.fullmatch(norm) or _DATE_RE.fullmatch(norm):
         return True
     if norm in stoplist:
         return True
     # very generic single tokens
-    return norm in {"system", "data", "service", "application", "applications"}
+    if norm in {"system", "data", "service", "application", "applications"}:
+        return True
+    if label.lower() in {"person", "organization"} and not _has_proper_noun_shape(text):
+        return True
+    return _is_non_english_heading(text, window)
 
 
 @dataclass(frozen=True)
@@ -158,7 +248,7 @@ class GLiNEREntityExtractor:
                 if score < thr:
                     continue
                 txt = re.sub(r"\s+", " ", str(pred.get("text", ""))).strip()
-                if _is_stopped(txt, self.stoplist):
+                if _is_stopped(txt, self.stoplist, label=label, window=window):
                     continue
                 mentions.append(
                     EntityMention(
