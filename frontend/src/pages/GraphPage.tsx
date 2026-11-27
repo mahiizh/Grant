@@ -37,7 +37,7 @@ export function GraphPage() {
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [zoomTrigger, setZoomTrigger] = useState(0);
   const [sourceKind, setSourceKind] = useState("");
-  const [minCooccurrence, setMinCooccurrence] = useState(0);
+  const [minCooccurrence, setMinCooccurrence] = useState(2);
   const [tableCollapsed, setTableCollapsed] = useState(false);
 
   // Active reasoning path state
@@ -238,6 +238,11 @@ export function GraphPage() {
 
         {/* Muted Tabular Stats Bar & Actions */}
         <div className="flex items-center gap-3">
+          {graphResponse?.showing ? (
+            <span className="hidden lg:inline text-xs font-mono text-amber-300/90 tabular-nums">
+              {graphResponse.showing}
+            </span>
+          ) : null}
           <span className="hidden lg:inline text-xs font-mono text-zinc-400 tabular-nums">
             {nodeCounts.documents} docs · {nodeCounts.entities} entities ·{" "}
             {nodeCounts.queries} queries · {links.length} edges
@@ -261,7 +266,7 @@ export function GraphPage() {
               setHighlightedPathNodes(new Set());
               setSelectedNodeId(null);
               setSourceKind("");
-              setMinCooccurrence(0);
+              setMinCooccurrence(2);
               setZoomTrigger((prev) => prev + 1);
               toast.info("Knowledge graph view reset");
             }}

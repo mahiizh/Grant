@@ -28,8 +28,13 @@ class GraphLink(BaseModel):
 class GraphResponse(BaseModel):
     nodes: list[GraphNode]
     links: list[GraphLink]
+    # Totals are measured before LIMIT truncation; shown_* are returned counts.
     total_nodes: int
     total_links: int
+    shown_nodes: int = 0
+    shown_links: int = 0
+    truncated: bool = False
+    showing: str | None = None
 
 
 class GraphNeighborsResponse(BaseModel):

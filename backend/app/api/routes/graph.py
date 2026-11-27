@@ -103,24 +103,57 @@ def _link_from_row(row: dict[str, Any]) -> GraphLink:
 @router.get("", response_model=GraphResponse)
 async def get_graph(
     scope: str | None = Query(None),
-    limit: int = Query(100),
+    limit: int = Query(1000, ge=1, le=5000),
     source_kind: str | None = Query(None, pattern="^(document|web|chat|query|answer)$"),
     min_cooccurrence: int = Query(0, ge=0),
     current_user: AuthenticatedUser = Depends(get_current_user),
 ) -> GraphResponse:
     """Retrieve the ACL-filtered Document/Entity/Query graph from Neo4j."""
     filter_criteria = current_user.to_retrieval_filter(scope)
+
     node_pred, params = filter_criteria.to_cypher_predicate("n")
-    rel_pred, _ = filter_criteria.to_cypher_predicate("r")
     node_pred = _with_source_kind(node_pred, params, "n", source_kind)
+    rel_pred, _ = filter_criteria.to_cypher_predicate("r")
     rel_pred = _with_min_cooccurrence(rel_pred, params, min_cooccurrence)
+
+    # Counts use the same ACL/source-kind/min-count predicates as the returned
+    # rows, but are measured before LIMIT so the UI can report truncation.
+    link_a_pred, link_params = filter_criteria.to_cypher_predicate("a")
+    link_a_pred = _with_source_kind(link_a_pred, link_params, "a", source_kind)
+    link_b_pred, _ = filter_criteria.to_cypher_predicate("b")
+    link_b_pred = _with_source_kind(link_b_pred, link_params, "b", source_kind)
+    link_rel_pred, link_rel_params = filter_criteria.to_cypher_predicate("r")
+    link_params.update(link_rel_params)
+    link_rel_pred = _with_min_cooccurrence(link_rel_pred, link_params, min_cooccurrence)
 
     driver = _get_driver()
     nodes: list[GraphNode] = []
     links: list[GraphLink] = []
+    total_nodes = 0
+    total_links = 0
 
     try:
         async with driver.session(database=get_settings().NEO4J_DATABASE) as session:
+            node_count_cypher = f"""
+            MATCH (n)
+            WHERE {VISIBLE_NODE_TEST} AND {node_pred}
+            RETURN count(n) AS total
+            """
+            node_count_rows = await (await session.run(node_count_cypher, **params)).data()
+            total_nodes = int(node_count_rows[0]["total"]) if node_count_rows else 0
+
+            link_count_cypher = f"""
+            MATCH (a)-[r]->(b)
+            WHERE (a:Document OR a:Entity OR a:Query)
+              AND (b:Document OR b:Entity OR b:Query)
+              AND {link_a_pred}
+              AND {link_b_pred}
+              AND {link_rel_pred}
+            RETURN count(r) AS total
+            """
+            link_count_rows = await (await session.run(link_count_cypher, **link_params)).data()
+            total_links = int(link_count_rows[0]["total"]) if link_count_rows else 0
+
             node_cypher = f"""
             MATCH (n)
             WHERE {VISIBLE_NODE_TEST} AND {node_pred}
@@ -134,6 +167,7 @@ async def get_graph(
                    n.source_kind AS source_kind,
                    coalesce(n.source_kinds, []) AS source_kinds,
                    count {{ (n)--() }} AS degree
+            ORDER BY degree DESC, id ASC
             LIMIT $limit
             """
             node_rows = await (await session.run(node_cypher, limit=limit, **params)).data()
@@ -153,12 +187,19 @@ async def get_graph(
               AND coalesce(a.id, a.doc_id) IN $node_ids
               AND coalesce(b.id, b.doc_id) IN $node_ids
               AND {rel_pred}
-            RETURN coalesce(a.id, a.doc_id) AS source,
-                   coalesce(b.id, b.doc_id) AS target,
-                   type(r) AS label,
-                   coalesce(r.count, 0) AS count,
-                   r.ingested_at AS ingested_at
+            WITH coalesce(a.id, a.doc_id) AS source,
+                 coalesce(b.id, b.doc_id) AS target,
+                 type(r) AS label,
+                 coalesce(r.count, 0) AS count,
+                 r.ingested_at AS ingested_at,
+                 count {{ (a)--() }} AS source_degree,
+                 count {{ (b)--() }} AS target_degree
+            ORDER BY (source_degree + target_degree) DESC,
+                     count DESC,
+                     source ASC,
+                     target ASC
             LIMIT $limit
+            RETURN source, target, label, count, ingested_at
             """
             rel_rows = await (
                 await session.run(rel_cypher, node_ids=list(node_ids), limit=limit, **params)
@@ -167,11 +208,23 @@ async def get_graph(
     finally:
         await driver.close()
 
+    shown_nodes = len(nodes)
+    shown_links = len(links)
+    truncated = shown_nodes < total_nodes or shown_links < total_links
+    showing = (
+        f"Showing {shown_nodes} of {total_nodes} nodes · {shown_links} of {total_links} edges"
+        if truncated
+        else None
+    )
     return GraphResponse(
         nodes=nodes,
         links=links,
-        total_nodes=len(nodes),
-        total_links=len(links),
+        total_nodes=total_nodes,
+        total_links=total_links,
+        shown_nodes=shown_nodes,
+        shown_links=shown_links,
+        truncated=truncated,
+        showing=showing,
     )
 
 

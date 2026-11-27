@@ -238,7 +238,9 @@
             "required": false,
             "schema": {
               "type": "integer",
-              "default": 100,
+              "maximum": 5000,
+              "minimum": 1,
+              "default": 1000,
               "title": "Limit"
             }
           },
@@ -2564,6 +2566,32 @@
           "total_links": {
             "type": "integer",
             "title": "Total Links"
+          },
+          "shown_nodes": {
+            "type": "integer",
+            "title": "Shown Nodes",
+            "default": 0
+          },
+          "shown_links": {
+            "type": "integer",
+            "title": "Shown Links",
+            "default": 0
+          },
+          "truncated": {
+            "type": "boolean",
+            "title": "Truncated",
+            "default": false
+          },
+          "showing": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Showing"
           }
         },
         "type": "object",

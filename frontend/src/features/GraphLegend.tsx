@@ -12,8 +12,6 @@ export function GraphLegend({ colorBy }: LegendProps) {
     { label: "Documents [D]", color: "#38BDF8" }, // sky
     { label: "Entities [E]", color: "#8B5CF6" }, // violet
     { label: "Queries [Q]", color: "#F472B6" }, // pink
-    { label: "Mechanisms [M]", color: "#F59E0B" }, // amber
-    { label: "Services [S]", color: "#10B981" }, // emerald
   ];
 
   const tierItems = [

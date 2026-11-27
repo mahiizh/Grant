@@ -114,6 +114,25 @@ async def test_step7_graph_ui_endpoints_and_filters() -> None:
         assert query_id in {node["id"] for node in body["nodes"] if node["node_kind"] == "query"}
         assert any(link["label"] == "MENTIONS" for link in body["links"])
 
+        # A small limit truncates, but totals still describe the full filtered
+        # graph, and the highest-degree nodes are the ones retained.
+        limited = await client.get("/api/v1/graph", params={"limit": 1}, headers=alice)
+        assert limited.status_code == 200
+        limited_body = limited.json()
+        assert limited_body["total_nodes"] == body["total_nodes"]
+        assert limited_body["total_links"] == body["total_links"]
+        assert limited_body["shown_nodes"] == len(limited_body["nodes"]) == 1
+        assert limited_body["shown_links"] == len(limited_body["links"])
+        assert limited_body["total_nodes"] > limited_body["shown_nodes"]
+        assert limited_body["truncated"] is True
+        assert limited_body["showing"] == (
+            f"Showing 1 of {limited_body['total_nodes']} nodes · "
+            f"{limited_body['shown_links']} of {limited_body['total_links']} edges"
+        )
+        assert limited_body["nodes"][0]["degree"] == max(
+            node["degree"] for node in body["nodes"]
+        )
+
         # Source kind "document" must hide chat-origin Query nodes.
         docs = await client.get(
             "/api/v1/graph",

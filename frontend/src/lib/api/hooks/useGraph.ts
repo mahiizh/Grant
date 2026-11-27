@@ -7,7 +7,7 @@ export function useGraph(options?: {
   sourceKind?: string;
   minCooccurrence?: number;
 }) {
-  const limit = options?.limit ?? 100;
+  const limit = options?.limit ?? 1000;
   const source_kind = options?.sourceKind || undefined;
   const min_cooccurrence = options?.minCooccurrence || undefined;
 

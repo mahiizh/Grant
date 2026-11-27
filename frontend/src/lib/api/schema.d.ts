@@ -865,6 +865,23 @@ export interface components {
             total_nodes: number;
             /** Total Links */
             total_links: number;
+            /**
+             * Shown Nodes
+             * @default 0
+             */
+            shown_nodes: number;
+            /**
+             * Shown Links
+             * @default 0
+             */
+            shown_links: number;
+            /**
+             * Truncated
+             * @default false
+             */
+            truncated: boolean;
+            /** Showing */
+            showing?: string | null;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
