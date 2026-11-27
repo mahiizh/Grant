@@ -174,9 +174,10 @@ class GraspreachWebClient:
 
         items: list[WebSearchItem] = []
         try:
-            from graspreach import SearchRequest
-
+            # Install the configured source path before importing; otherwise an
+            # editable install is required and the subprocess fallback kicks in.
             router = self._router_instance()
+            from graspreach import SearchRequest
             result = await asyncio.wait_for(
                 asyncio.to_thread(
                     router.search,
@@ -238,9 +239,8 @@ class GraspreachWebClient:
 
         page: WebPage | None = None
         try:
-            from graspreach import FetchRequest
-
             router = self._router_instance()
+            from graspreach import FetchRequest
             result = await asyncio.wait_for(
                 asyncio.to_thread(
                     router.read,
