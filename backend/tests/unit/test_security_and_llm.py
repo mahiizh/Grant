@@ -6,7 +6,7 @@ from app.llm import (
     ModelGateway,
     verify_claim_citations,
 )
-from app.llm.gateway import _retry_after_seconds
+from app.llm.gateway import _provider_request_kwargs, _retry_after_seconds
 from app.security import (
     detect_prompt_injection,
     redact_sensitive_data,
@@ -98,6 +98,15 @@ def test_retry_after_seconds_reads_provider_hints() -> None:
     assert _retry_after_seconds(Exception("Please retry in 16.475182509s")) == 16.475182509
     assert _retry_after_seconds(Exception('"retryDelay": "12s"')) == 12.0
     assert _retry_after_seconds(Exception("no hint here")) is None
+
+
+def test_provider_request_kwargs_omits_temperature_for_gemini_3_plus() -> None:
+    assert _provider_request_kwargs("gemini/gemini-3.5-flash-lite", 0.1) == {}
+    assert _provider_request_kwargs("gemini-3-pro-preview", 0.2) == {}
+    assert _provider_request_kwargs("GEMINI/GEMINI-3-FLASH", 0.1) == {}
+
+    assert _provider_request_kwargs("gemini/gemini-1.5-flash", 0.1) == {"temperature": 0.1}
+    assert _provider_request_kwargs("gpt-4o-mini", 0.3) == {"temperature": 0.3}
 
 
 @pytest.mark.anyio

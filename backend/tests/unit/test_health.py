@@ -10,6 +10,14 @@ def test_root_endpoint(client: TestClient) -> None:
     assert "GraphRAG" in data["name"]
 
 
+def test_root_health_compatibility_alias(client: TestClient) -> None:
+    response = client.get("/health")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["status"] == "ok"
+    assert "components" in data
+
+
 def test_health_liveness(client: TestClient) -> None:
     response = client.get("/api/v1/health/live")
     assert response.status_code == 200

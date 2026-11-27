@@ -45,6 +45,8 @@ async def test_stream_complete_forwards_provider_deltas(monkeypatch: pytest.Monk
 
     async def fake_acompletion(**kwargs: object) -> object:
         assert kwargs["stream"] is True
+        # Gemini 3+ rejects an explicit temperature; the gateway must omit it.
+        assert "temperature" not in kwargs
 
         async def chunks() -> AsyncGenerator[SimpleNamespace, None]:
             for text in ("Alpha ", "beta ", "gamma"):

@@ -1,9 +1,11 @@
 """Step 6: one OTel span per LangGraph node, exported only to configured Langfuse."""
 
 import base64
+import logging
 from typing import Any, cast
 
 import pytest
+from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import (
     SimpleSpanProcessor,
@@ -104,7 +106,7 @@ def test_langfuse_endpoint_and_basic_auth(monkeypatch: pytest.MonkeyPatch) -> No
         captured.update(kwargs)
         return _CapturingExporter(**kwargs)
 
-    monkeypatch.setattr(telemetry, "OTLPSpanExporter", _exporter)
+    monkeypatch.setattr(telemetry, "_LangfuseSpanExporter", _exporter)
     provider = telemetry.build_tracer_provider(
         _settings(
             LANGFUSE_PUBLIC_KEY="pk-test",
@@ -202,3 +204,46 @@ def test_fake_gateway_is_still_usable_for_traced_runs() -> None:
     response = asyncio.run(FakeModelGateway().complete(prompt="hello", mock_response="world"))
     assert isinstance(response.usage.prompt_tokens, int)
     assert response.usage.cost_usd >= 0.0
+
+
+def test_missing_langfuse_keys_warn_once(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.setattr(telemetry, "_LANGFUSE_KEY_WARNING_EMITTED", False)
+    settings = get_settings().model_copy(
+        update={"LANGFUSE_PUBLIC_KEY": None, "LANGFUSE_SECRET_KEY": None}
+    )
+
+    with caplog.at_level(logging.WARNING, logger=telemetry.logger.name):
+        telemetry.build_tracer_provider(settings)
+        telemetry.build_tracer_provider(settings)
+
+    assert sum("Langfuse keys unset" in rec.getMessage() for rec in caplog.records) == 1
+
+
+def test_rejected_langfuse_keys_warn_once(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.setattr(telemetry, "_LANGFUSE_EXPORT_WARNING_EMITTED", False)
+    calls: list[Any] = []
+
+    def failing_export(exporter: Any, spans: Any) -> SpanExportResult:
+        calls.append(spans)
+        logging.getLogger(OTLPSpanExporter.__module__).warning(
+            "Failed to export spans batch code: 401, reason: Unauthorized"
+        )
+        return SpanExportResult.FAILURE
+
+    monkeypatch.setattr(OTLPSpanExporter, "export", failing_export)
+    telemetry._install_langfuse_export_log_filter()
+    exporter = telemetry._LangfuseSpanExporter(endpoint="http://localhost:4318/v1/traces")
+
+    with caplog.at_level(logging.WARNING):
+        assert exporter.export([]) is SpanExportResult.FAILURE
+        assert exporter.export([]) is SpanExportResult.FAILURE
+
+    assert len(calls) == 1
+    assert sum("Langfuse rejected" in rec.getMessage() for rec in caplog.records) == 1
+    assert not any("Failed to export spans batch" in rec.getMessage() for rec in caplog.records)

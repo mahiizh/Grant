@@ -20,7 +20,7 @@ from opentelemetry import trace
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
-from opentelemetry.sdk.trace.export import BatchSpanProcessor
+from opentelemetry.sdk.trace.export import BatchSpanProcessor, SpanExportResult
 
 from app.core.config import Settings, get_settings
 from app.db.models import SpanRecord
@@ -30,12 +30,52 @@ logger = logging.getLogger(__name__)
 
 TRACER_NAME = "graphrag-lab"
 _provider: TracerProvider | None = None
+_LANGFUSE_KEY_WARNING_EMITTED = False
+_LANGFUSE_EXPORT_WARNING_EMITTED = False
 
 F = TypeVar("F", bound=Callable[..., Coroutine[Any, Any, Any]])
 
 
+class _LangfuseExportLogFilter(logging.Filter):
+    """Drop per-batch OTLP errors that our one-shot warning replaces."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        return not record.getMessage().startswith("Failed to export spans batch")
+
+
+class _LangfuseSpanExporter(OTLPSpanExporter):
+    """Disable span export after the first rejected Langfuse batch."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._disabled = False
+
+    def export(self, spans: Any) -> SpanExportResult:
+        global _LANGFUSE_EXPORT_WARNING_EMITTED
+        if self._disabled:
+            return SpanExportResult.FAILURE
+        result = super().export(spans)
+        if result is SpanExportResult.FAILURE:
+            self._disabled = True
+            if not _LANGFUSE_EXPORT_WARNING_EMITTED:
+                _LANGFUSE_EXPORT_WARNING_EMITTED = True
+                logger.warning(
+                    "Langfuse rejected the configured keys or is unreachable; "
+                    "disabling OpenTelemetry span export for this process"
+                )
+        return result
+
+
+def _install_langfuse_export_log_filter() -> None:
+    """Suppress repeated OTLP exporter error lines once our warning is active."""
+    exporter_logger = logging.getLogger(OTLPSpanExporter.__module__)
+    if not any(isinstance(item, _LangfuseExportLogFilter) for item in exporter_logger.filters):
+        exporter_logger.addFilter(_LangfuseExportLogFilter())
+
+
 def build_tracer_provider(settings: Settings | None = None) -> TracerProvider:
     """Build a provider exporting to Langfuse only when both keys are configured."""
+    global _LANGFUSE_KEY_WARNING_EMITTED
     settings = settings or get_settings()
     provider = TracerProvider(
         resource=Resource.create({"service.name": "graphrag-intelligence-lab"})
@@ -43,12 +83,15 @@ def build_tracer_provider(settings: Settings | None = None) -> TracerProvider:
     public_key = settings.LANGFUSE_PUBLIC_KEY
     secret_key = settings.LANGFUSE_SECRET_KEY
     if not (public_key and secret_key):
-        logger.info("Langfuse keys unset; OpenTelemetry export disabled")
+        if not _LANGFUSE_KEY_WARNING_EMITTED:
+            _LANGFUSE_KEY_WARNING_EMITTED = True
+            logger.warning("Langfuse keys unset; OpenTelemetry span export disabled")
         return provider
 
+    _install_langfuse_export_log_filter()
     token = base64.b64encode(f"{public_key}:{secret_key}".encode("utf-8")).decode("ascii")
     endpoint = f"{settings.LANGFUSE_HOST.rstrip('/')}/api/public/otel/v1/traces"
-    exporter = OTLPSpanExporter(
+    exporter = _LangfuseSpanExporter(
         endpoint=endpoint,
         headers={"Authorization": f"Basic {token}"},
     )

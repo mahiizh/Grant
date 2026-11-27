@@ -95,6 +95,21 @@ def _retry_after_seconds(exc: Exception) -> float | None:
     return None
 
 
+_GEMINI_3_MODEL_RE = re.compile(r"^(?:gemini/)?gemini-3(?:[.\-]|$)", re.IGNORECASE)
+
+
+def _provider_request_kwargs(model: str, temperature: float) -> dict[str, Any]:
+    """Build LiteLLM request options supported by the selected model.
+
+    Gemini 3+ rejects an explicitly supplied ``temperature`` (even when it is
+    the provider default), so the option is omitted entirely for those models.
+    """
+    kwargs: dict[str, Any] = {"temperature": temperature}
+    if _GEMINI_3_MODEL_RE.match(model):
+        kwargs.pop("temperature")
+    return kwargs
+
+
 class ModelGateway:
     """Central gateway for LLM calls enforcing budgets, tracking usage, and routing through LiteLLM."""
 
@@ -262,17 +277,18 @@ class ModelGateway:
         resp = None
         last_exc: Exception | None = None
         max_attempts = max(1, settings.LITELLM_MAX_ATTEMPTS)
+        provider_kwargs = _provider_request_kwargs(selected_model, temperature)
         for attempt in range(max_attempts):
             try:
                 resp = await litellm.acompletion(
                     model=selected_model,
                     messages=messages,
                     max_tokens=max_tokens,
-                    temperature=temperature,
                     api_key=api_key,
                     api_base=settings.LITELLM_API_BASE,
                     timeout=settings.LITELLM_TIMEOUT_SECONDS,
                     num_retries=1,
+                    **provider_kwargs,
                 )
                 break
             except Exception as e:
@@ -430,6 +446,7 @@ class ModelGateway:
         raw_usage: Any = None
         last_exc: Exception | None = None
         max_attempts = max(1, settings.LITELLM_MAX_ATTEMPTS)
+        provider_kwargs = _provider_request_kwargs(selected_model, temperature)
         for attempt in range(max_attempts):
             content_parts = []
             try:
@@ -437,12 +454,12 @@ class ModelGateway:
                     model=selected_model,
                     messages=messages,
                     max_tokens=max_tokens,
-                    temperature=temperature,
                     api_key=api_key,
                     api_base=settings.LITELLM_API_BASE,
                     timeout=settings.LITELLM_TIMEOUT_SECONDS,
                     num_retries=1,
                     stream=True,
+                    **provider_kwargs,
                 )
                 async for chunk in stream:
                     choices = getattr(chunk, "choices", None) or []

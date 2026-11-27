@@ -8,7 +8,7 @@ from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from typing import Any
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
@@ -102,6 +102,11 @@ def create_app() -> FastAPI:
             "status": "online",
             "docs": "/docs" if settings.DEBUG else "disabled",
         }
+
+    @app.get("/health", include_in_schema=False)
+    async def root_health(response: Response) -> Any:
+        """Compatibility alias so bare /health probes do not log a 404."""
+        return await health.system_health(response)
 
     return app
 

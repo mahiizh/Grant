@@ -1,3 +1,5 @@
+import re
+
 from qdrant_client import models
 
 from app.core.acl import ACLScope
@@ -69,6 +71,17 @@ def test_cypher_predicate_is_parameterized_for_owner_shared() -> None:
     assert params["acl_owner_user_id"] == "bob"
     assert params["acl_shared_scope"] is None
     assert params["acl_is_admin"] is False
+
+
+def test_cypher_predicate_avoids_legacy_acl_properties() -> None:
+    clause, params = _bob_filter().to_cypher_predicate("n")
+
+    assert not re.search(r"\bn\.acl_\w+", clause)
+    assert "owner_user_ids" not in clause
+    assert "n.is_public" in clause
+    assert "coalesce(n.is_public, false) = true" in clause
+    assert "$acl_is_admin" in clause
+    assert set(params) == {"acl_owner_user_id", "acl_shared_scope", "acl_is_admin"}
 
 
 def test_permits_payload_default_denies_missing_or_legacy_restricted_acl() -> None:

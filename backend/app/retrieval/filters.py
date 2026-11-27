@@ -175,16 +175,13 @@ class RetrievalFilter(BaseModel):
             "($acl_shared_scope IS NOT NULL"
             f" AND coalesce({alias}.shared_scope, '') = $acl_shared_scope)"
         )
-        # Default-deny legacy restricted nodes that still carry pre-cleanup ACL
-        # properties but no modern owner/shared values.
+        # Default-deny: only nodes explicitly marked public are visible without
+        # an owner/shared match. Legacy acl_* properties are intentionally not
+        # referenced; they trigger property-not-exist warnings on clean graphs.
         public_clause = (
             f"(coalesce({alias}.owner_user_id, '') = ''"
             f" AND coalesce({alias}.shared_scope, '') = ''"
-            f" AND coalesce({alias}.is_public, true) = true"
-            f" AND size(coalesce({alias}.owner_user_ids, [])) = 0"
-            f" AND coalesce({alias}.acl_owner_user_id, '') = ''"
-            f" AND coalesce({alias}.acl_shared_scope, '') = ''"
-            f" AND coalesce({alias}.acl_is_public, true) = true)"
+            f" AND coalesce({alias}.is_public, false) = true)"
         )
         clause = f"($acl_is_admin OR {owner_clause} OR {shared_clause} OR {public_clause})"
         return clause, params
