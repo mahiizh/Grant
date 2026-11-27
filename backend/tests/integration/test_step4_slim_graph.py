@@ -282,14 +282,30 @@ async def test_step4_slim_graph_and_zero_drift() -> None:
                     .where(EntityMentionRecord.doc_id == doc_id)
                 )
             ) == 0
-            remaining_entities = (
-                await session.execute(
-                    select(EntityRecord.entity_id).where(
-                        EntityRecord.entity_id.in_(entity_names.values())
+            remaining_entities = set(
+                (
+                    await session.execute(
+                        select(EntityRecord.entity_id).where(
+                            EntityRecord.entity_id.in_(entity_names.values())
+                        )
                     )
-                )
-            ).scalars().all()
-        assert not remaining_entities
+                ).scalars().all()
+            )
+            # Query/Answer lineage now references entities independently of the
+            # deleted document, so those entities are not orphaned.
+            chat_entities = set(
+                (
+                    await session.execute(
+                        select(EntityMentionRecord.entity_id)
+                        .where(
+                            EntityMentionRecord.entity_id.in_(remaining_entities),
+                            EntityMentionRecord.source_kind == "chat",
+                        )
+                        .distinct()
+                    )
+                ).scalars().all()
+            )
+        assert remaining_entities <= chat_entities
         assert not await neo4j.document_graph_exists(doc_id)
         assert await qdrant.get_chunks_by_doc_id(doc_id) == {}
 

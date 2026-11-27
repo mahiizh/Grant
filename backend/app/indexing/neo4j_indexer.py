@@ -508,16 +508,12 @@ class Neo4jIndexer:
                         owner_user_id=owner_user_id or "",
                     )
 
+            # Citations point at documents that already exist in Postgres. Never
+            # MERGE a Document here: a late answer event for a deleted document
+            # would resurrect it as a ghost node and break reconciler zero-drift.
             cites_cypher = """
             MATCH (a:Answer {id: $answer_id})
-            MERGE (d:Document {doc_id: $source_id})
-            ON CREATE SET
-                d.title = $source_id,
-                d.owner_user_id = $acl_owner,
-                d.shared_scope = $acl_shared,
-                d.is_public = $acl_public,
-                d.source_kind = $source_kind,
-                d.url = $url
+            MATCH (d:Document {doc_id: $source_id})
             MERGE (a)-[r:CITES]->(d)
             SET r.source_kind = $source_kind,
                 r.thread_id = $thread_id,
@@ -527,19 +523,13 @@ class Neo4jIndexer:
                 source_id = cite.get("source_id")
                 if not source_id:
                     continue
-                url = str(cite.get("url") or "")
-                if not url and str(cite.get("source_kind")) == "web":
-                    url = str(source_id)
                 await session.run(
                     cites_cypher,
                     answer_id=answer_id,
                     source_id=str(source_id),
                     source_kind=str(cite.get("source_kind", "document")),
-                    url=url,
                     thread_id=thread,
                     owner_user_id=owner_user_id or "",
-                    acl_scope=acl_json,
-                    **_acl_props(acl),
                 )
 
             if previous_query_id:
