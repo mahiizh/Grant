@@ -198,6 +198,55 @@ async def test_entity_seed_search_uses_heuristic_query_entities() -> None:
     assert index.closed is False
 
 
+class MixedOriginEntityIndex:
+    """Returns one document-backed and one conversation-only candidate."""
+
+    async def search_similar(self, **kwargs: Any) -> list[dict[str, Any]]:
+        if kwargs["name"] == "Alice Chen":
+            return [
+                {
+                    "entity_id": "ent_alice",
+                    "name": "Alice Chen",
+                    "origin": "document",
+                    "verified": True,
+                    "source_doc": "doc_rfc_storage_001",
+                    "_score": 0.95,
+                }
+            ]
+        if kwargs["name"] == "ZephyrLedger":
+            return [
+                {
+                    "entity_id": "ent_zephyr",
+                    "name": "ZephyrLedger",
+                    "origin": "conversation",
+                    "verified": False,
+                    "source_doc": None,
+                    "_score": 0.99,
+                }
+            ]
+        return []
+
+    async def close(self) -> None:
+        return None
+
+
+@pytest.mark.anyio
+async def test_conversation_only_entities_are_not_retrieval_seeds() -> None:
+    """Conversation-origin vectors without document backing must not seed retrieval."""
+    retriever = GraphRetriever(
+        driver=SimpleNamespace(), entity_index=MixedOriginEntityIndex()
+    )
+
+    seeds = await retriever.search_entity_seeds(
+        "Alice Chen leads ZephyrLedger",
+        top_k=5,
+        filter_criteria=RetrievalFilter(owner_user_id="usr_alice_01"),
+    )
+
+    assert [seed["entity_id"] for seed in seeds] == ["ent_alice"]
+    assert all(seed.get("origin") != "conversation" or seed.get("source_doc") for seed in seeds)
+
+
 @pytest.mark.anyio
 async def test_ask_budget_caps_the_whole_run(monkeypatch: Any) -> None:
     monkeypatch.setattr(get_settings(), "ASK_TOTAL_BUDGET_SECONDS", 0.01)

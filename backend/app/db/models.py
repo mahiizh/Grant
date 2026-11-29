@@ -300,6 +300,11 @@ class EntityRecord(Base):
     owner_user_id: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True)
     aliases: Mapped[list[str]] = mapped_column(JSON, default=list)
     acl_scope: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    origin: Mapped[str] = mapped_column(
+        String(16), default="document", nullable=False, index=True
+    )
+    verified: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    source_doc: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utc_now, nullable=False
     )
@@ -331,6 +336,11 @@ class EntityMentionRecord(Base):
     surface_form: Mapped[str] = mapped_column(Text, nullable=False)
     mention_count: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     entity_type: Mapped[str] = mapped_column(String(64), nullable=False, default="Concept")
+    origin: Mapped[str] = mapped_column(
+        String(16), default="document", nullable=False, index=True
+    )
+    verified: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    source_doc: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utc_now, nullable=False
     )

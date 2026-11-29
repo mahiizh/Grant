@@ -579,6 +579,9 @@ class FakeEntityVectorIndex:
         type_group: str,
         owner_user_id: str | None,
         acl_scope: Any | None = None,
+        origin: str = "document",
+        verified: bool = True,
+        source_doc: str | None = None,
     ) -> None:
         scope = acl_scope or (
             ACLScope.owner(owner_user_id) if owner_user_id else ACLScope.public()
@@ -589,6 +592,9 @@ class FakeEntityVectorIndex:
             "owner_user_id": owner_user_id or "",
             "acl_scope": scope.model_dump(mode="json"),
             "scope_key": scope.scope_key(),
+            "origin": origin,
+            "verified": bool(verified),
+            "source_doc": source_doc,
             # internal-only test aid; real Qdrant payload does not store name
             "_name": name,
             "_entity_type": entity_type,
@@ -630,6 +636,9 @@ class FakeEntityVectorIndex:
                         "owner_user_id": rec["owner_user_id"],
                         "scope_key": rec.get("scope_key"),
                         "acl_scope": rec.get("acl_scope"),
+                        "origin": rec.get("origin", "document"),
+                        "verified": rec.get("verified", True),
+                        "source_doc": rec.get("source_doc"),
                         "_score": score,
                         "_name": rec.get("_name", ""),
                         "_entity_type": rec.get("_entity_type", ""),

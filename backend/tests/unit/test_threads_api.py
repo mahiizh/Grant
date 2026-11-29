@@ -1,5 +1,6 @@
 from collections.abc import AsyncGenerator
 from pathlib import Path
+from typing import Any
 
 import pytest
 from httpx import ASGITransport, AsyncClient
@@ -9,7 +10,15 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from app.api.routes import query as query_route
 from app.core.acl import ACLScope
 from app.core.config import get_settings
-from app.db.models import Base, MessageRecord, ThreadRecord
+from app.db.models import (
+    Base,
+    EntityMentionRecord,
+    EntityRecord,
+    MessageRecord,
+    OutboxEventRecord,
+    ThreadRecord,
+)
+from app.db.outbox import OutboxEventType
 from app.db.postgres import get_db_session
 from app.main import app
 from tests.fakes.hermetic import build_hermetic_orchestrator, load_corpus_chunks
@@ -282,3 +291,84 @@ async def test_shared_member_sees_exact_redacted_answer_placeholder(
     assert preview_response.status_code == 200
     preview = next(t for t in preview_response.json() if t["thread_id"] == thread_id)["preview"]
     assert preview == REDACTED_ANSWER
+
+
+class RecordingEntityIndex:
+    """In-memory entity vector index that records every upsert payload."""
+
+    def __init__(self) -> None:
+        self.upserts: list[dict[str, Any]] = []
+
+    async def search_similar(self, **_kwargs: Any) -> list[dict[str, Any]]:
+        return []
+
+    async def upsert_entity(self, **kwargs: Any) -> None:
+        self.upserts.append(dict(kwargs))
+
+    async def close(self) -> None:
+        return None
+
+
+@pytest.mark.anyio
+async def test_unverified_answer_is_not_staged_as_graph_facts(
+    client: AsyncClient,
+    test_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Unverified answers must not create entity nodes, mentions, vectors or seeds."""
+    import app.indexing.qdrant_indexer as qdrant_indexer
+
+    fake_index = RecordingEntityIndex()
+    monkeypatch.setattr(qdrant_indexer, "EntityVectorIndex", lambda: fake_index)
+
+    orchestrator = query_route.get_orchestrator()
+    original_run = orchestrator.run
+
+    async def unverified_run(**kwargs: Any) -> dict[str, Any]:
+        state = dict(await original_run(**kwargs))
+        state.update(
+            {
+                "answer": "ZephyrLedger is now active.",
+                "source_kind": "unverified",
+                "evidence": [],
+                "citations": [],
+            }
+        )
+        return state
+
+    monkeypatch.setattr(orchestrator, "run", unverified_run)
+
+    created = await client.post("/api/v1/threads", json={"title": "Unverified answer"})
+    assert created.status_code == 201
+    thread_id = created.json()["thread_id"]
+
+    response = await client.post(
+        f"/api/v1/threads/{thread_id}/messages",
+        json={"content": "What changed today?"},
+    )
+    assert response.status_code == 200
+    answer_id = response.json()["message_id"]
+
+    entity_rows = (
+        await test_session.execute(
+            select(EntityRecord).where(EntityRecord.canonical_name == "ZephyrLedger")
+        )
+    ).scalars().all()
+    mention_rows = (
+        await test_session.execute(
+            select(EntityMentionRecord).where(EntityMentionRecord.surface_form == "ZephyrLedger")
+        )
+    ).scalars().all()
+    outbox_events = (
+        await test_session.execute(
+            select(OutboxEventRecord).where(OutboxEventRecord.aggregate_id == answer_id)
+        )
+    ).scalars().all()
+
+    assert entity_rows == []
+    assert mention_rows == []
+    assert fake_index.upserts == []
+    assert not any(
+        event.event_type == OutboxEventType.CHAT_GRAPH_UPSERTED.value
+        for event in outbox_events
+    )

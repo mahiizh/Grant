@@ -333,6 +333,10 @@ class IngestionEntityResolver:
         resolved: ResolvedMention,
         owner_user_id: str | None,
         acl_scope: ACLScope,
+        *,
+        origin: str = "document",
+        verified: bool = True,
+        source_doc: str | None = None,
     ) -> None:
         self._registry[resolved.entity_id] = {
             "entity_id": resolved.entity_id,
@@ -342,6 +346,9 @@ class IngestionEntityResolver:
             "aliases": list(resolved.aliases),
             "owner_user_id": owner_user_id,
             "acl_scope": acl_scope,
+            "origin": origin,
+            "verified": bool(verified),
+            "source_doc": source_doc,
         }
         if self._session is None:
             return
@@ -364,6 +371,9 @@ class IngestionEntityResolver:
                     type_group=resolved.type_group,
                     owner_user_id=owner_user_id,
                     aliases=list(resolved.aliases),
+                    origin=origin,
+                    verified=bool(verified),
+                    source_doc=source_doc,
                 )
                 if hasattr(record, "acl_scope"):
                     record.acl_scope = scope_payload
@@ -375,6 +385,12 @@ class IngestionEntityResolver:
                 existing.aliases = list(dict.fromkeys([*(existing.aliases or []), *resolved.aliases]))
                 if hasattr(existing, "acl_scope"):
                     existing.acl_scope = scope_payload
+                existing_origin = str(getattr(existing, "origin", "document") or "document")
+                existing.origin = (
+                    "document" if "document" in {existing_origin, origin} else "conversation"
+                )
+                existing.verified = bool(getattr(existing, "verified", True)) or bool(verified)
+                existing.source_doc = getattr(existing, "source_doc", None) or source_doc
         except Exception:
             logger.debug("Failed to upsert EntityRecord for %s", resolved.entity_id, exc_info=True)
 
@@ -388,6 +404,9 @@ class IngestionEntityResolver:
         doc_id: str | None,
         surface_form: str,
         chunk_id: str | None = None,
+        origin: str = "document",
+        verified: bool = True,
+        source_doc: str | None = None,
     ) -> None:
         if not source_id:
             return
@@ -405,6 +424,9 @@ class IngestionEntityResolver:
                 "surface_form": surface_form,
                 "mention_count": 1,
                 "entity_type": entity_type,
+                "origin": origin,
+                "verified": bool(verified),
+                "source_doc": source_doc,
             }
         else:
             existing["mention_count"] = int(existing.get("mention_count", 0)) + 1
@@ -413,6 +435,10 @@ class IngestionEntityResolver:
             existing["entity_type"] = entity_type
             if source_kind == "document" and doc_id:
                 existing["doc_id"] = doc_id
+            if "document" in {str(existing.get("origin") or "document"), origin}:
+                existing["origin"] = "document"
+            existing["verified"] = bool(existing.get("verified")) or bool(verified)
+            existing["source_doc"] = existing.get("source_doc") or source_doc
 
     async def persist_mentions(self, session: Any = None) -> int:
         """Persist buffered mentions. Call after document save in same transaction."""
@@ -445,6 +471,17 @@ class IngestionEntityResolver:
                     existing.doc_id = mention["doc_id"]
                 if mention.get("owner_user_id") and not existing.owner_user_id:
                     existing.owner_user_id = mention["owner_user_id"]
+                existing_origin = str(getattr(existing, "origin", "document") or "document")
+                new_origin = str(mention.get("origin") or "document")
+                existing.origin = (
+                    "document" if "document" in {existing_origin, new_origin} else "conversation"
+                )
+                existing.verified = bool(getattr(existing, "verified", True)) or bool(
+                    mention.get("verified")
+                )
+                existing.source_doc = getattr(existing, "source_doc", None) or mention.get(
+                    "source_doc"
+                )
             count += 1
         self._pending_mentions.clear()
         return count
@@ -459,11 +496,16 @@ class IngestionEntityResolver:
         doc_id: str | None = None,
         source_id: str | None = None,
         chunk_id: str | None = None,
+        origin: str = "document",
+        verified: bool = True,
+        source_doc: str | None = None,
     ) -> tuple[ResolvedMention, list[dict[str, str]]]:
         """Resolve a mention to a canonical entity inside one exact ACL scope."""
         scope = acl_scope or (
             ACLScope.owner(owner_user_id) if owner_user_id else ACLScope.public()
         )
+        if origin == "document" and source_doc is None:
+            source_doc = doc_id
         scope_key = scope.scope_key()
 
         tg = type_group(entity_type)
@@ -478,6 +520,9 @@ class IngestionEntityResolver:
                 doc_id=doc_id,
                 surface_form=name,
                 chunk_id=chunk_id,
+                origin=origin,
+                verified=verified,
+                source_doc=source_doc,
             )
             return cached, []
 
@@ -550,8 +595,13 @@ class IngestionEntityResolver:
                 type_group=tg,
                 owner_user_id=owner_user_id,
                 acl_scope=scope,
+                origin=origin,
+                verified=verified,
+                source_doc=source_doc,
             )
-            await self._upsert_entity_record(resolved, owner_user_id, scope)
+            await self._upsert_entity_record(
+                resolved, owner_user_id, scope, origin=origin, verified=verified, source_doc=source_doc
+            )
         else:
             canonical_entity_id = generate_entity_id(name, entity_type, acl_scope=scope)
             resolved = ResolvedMention(
@@ -573,8 +623,13 @@ class IngestionEntityResolver:
                 type_group=tg,
                 owner_user_id=owner_user_id,
                 acl_scope=scope,
+                origin=origin,
+                verified=verified,
+                source_doc=source_doc,
             )
-            await self._upsert_entity_record(resolved, owner_user_id, scope)
+            await self._upsert_entity_record(
+                resolved, owner_user_id, scope, origin=origin, verified=verified, source_doc=source_doc
+            )
 
         await self._record_mention(
             entity_id=resolved.entity_id,
@@ -584,6 +639,9 @@ class IngestionEntityResolver:
             doc_id=doc_id,
             surface_form=name,
             chunk_id=chunk_id,
+            origin=origin,
+            verified=verified,
+            source_doc=source_doc,
         )
 
         # VERSION_OF link for versioned names, restricted to Software/Standard/Document
@@ -600,12 +658,22 @@ class IngestionEntityResolver:
                     doc_id=doc_id,
                     source_id=source_id,
                     chunk_id=chunk_id,
+                    origin=origin,
+                    verified=verified,
+                    source_doc=source_doc,
                 )
                 if base_resolved.entity_id != resolved.entity_id:
                     # Show versioned name as alias on base node for discoverability.
                     if resolved.name not in base_resolved.aliases:
                         base_resolved.aliases = list(dict.fromkeys([*base_resolved.aliases, resolved.name]))
-                        await self._upsert_entity_record(base_resolved, owner_user_id, scope)
+                        await self._upsert_entity_record(
+                            base_resolved,
+                            owner_user_id,
+                            scope,
+                            origin=origin,
+                            verified=verified,
+                            source_doc=source_doc,
+                        )
                         await self.entity_index.upsert_entity(
                             entity_id=base_resolved.entity_id,
                             name=base_resolved.name,
@@ -613,6 +681,9 @@ class IngestionEntityResolver:
                             type_group=base_resolved.type_group,
                             owner_user_id=owner_user_id,
                             acl_scope=scope,
+                            origin=origin,
+                            verified=verified,
+                            source_doc=source_doc,
                         )
                     extra_relations.append(
                         {
@@ -640,6 +711,9 @@ class IngestionEntityResolver:
         doc_id: str | None,
         source_id: str | None,
         chunk_id: str | None = None,
+        origin: str = "document",
+        verified: bool = True,
+        source_doc: str | None = None,
     ) -> tuple[ResolvedMention, list[dict[str, str]]]:
         scope_key = acl_scope.scope_key()
         tg = type_group(entity_type)
@@ -654,6 +728,9 @@ class IngestionEntityResolver:
                 doc_id=doc_id,
                 surface_form=base_name,
                 chunk_id=chunk_id,
+                origin=origin,
+                verified=verified,
+                source_doc=source_doc,
             )
             return cached, []
 
@@ -730,8 +807,13 @@ class IngestionEntityResolver:
                 type_group=tg,
                 owner_user_id=owner_user_id,
                 acl_scope=acl_scope,
+                origin=origin,
+                verified=verified,
+                source_doc=source_doc,
             )
-        await self._upsert_entity_record(resolved, owner_user_id, acl_scope)
+        await self._upsert_entity_record(
+            resolved, owner_user_id, acl_scope, origin=origin, verified=verified, source_doc=source_doc
+        )
         await self._record_mention(
             entity_id=resolved.entity_id,
             entity_type=resolved.entity_type,
@@ -740,6 +822,9 @@ class IngestionEntityResolver:
             doc_id=doc_id,
             surface_form=base_name,
             chunk_id=chunk_id,
+            origin=origin,
+            verified=verified,
+            source_doc=source_doc,
         )
         self._local_cache[cache_key] = resolved
         return resolved, []

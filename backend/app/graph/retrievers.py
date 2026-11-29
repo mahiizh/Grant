@@ -14,6 +14,14 @@ from app.retrieval.filters import RetrievalFilter
 logger = logging.getLogger(__name__)
 
 
+def _has_document_backing(candidate: dict[str, Any]) -> bool:
+    """Only conversation entities grounded in a document may seed retrieval."""
+    origin = str(candidate.get("origin") or "document").lower()
+    if origin != "conversation":
+        return True
+    return bool(candidate.get("verified")) and bool(candidate.get("source_doc"))
+
+
 def same_as_traversal_clause(
     filter_criteria: RetrievalFilter,
     *,
@@ -317,6 +325,8 @@ class GraphRetriever:
                 for candidate in candidates:
                     entity_id = str(candidate.get("entity_id") or "")
                     if not entity_id or entity_id in seen:
+                        continue
+                    if not _has_document_backing(candidate):
                         continue
                     seen.add(entity_id)
                     seed = dict(candidate)

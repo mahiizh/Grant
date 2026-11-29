@@ -280,7 +280,17 @@ async def _stage_chat_graph(
     message_id: str,
     owner_user_id: str,
     role: str,
+    origin: str = "conversation",
+    source_kind: str = "docs",
+    verified: bool = True,
+    source_doc: str | None = None,
 ) -> None:
+    # Unverified or unsupported answers are model output, not graph facts.
+    # Keep them out of entities, mentions, vectors and retrieval seeds.
+    if role == "assistant" and (
+        source_kind == "unverified" or not verified or not text.strip()
+    ):
+        return
     # Ask/chat paths never load GLiNER; deterministic extraction keeps the
     # request off the heavyweight entity model.
     extraction = EntityRelationExtractor.extract_from_text(text)
@@ -302,11 +312,21 @@ async def _stage_chat_graph(
                 owner_user_id=owner_user_id,
                 acl_scope=chat_scope,
                 source_id=f"chat:{message_id}",
+                origin=origin,
+                verified=verified,
+                source_doc=source_doc,
             )
             id_map[e.name.strip().lower()] = resolved.entity_id
             id_map[resolved.name.strip().lower()] = resolved.entity_id
             entities_payload.append(
-                {"entity_id": resolved.entity_id, "name": resolved.name, "entity_type": resolved.entity_type}
+                {
+                    "entity_id": resolved.entity_id,
+                    "name": resolved.name,
+                    "entity_type": resolved.entity_type,
+                    "origin": origin,
+                    "verified": bool(verified),
+                    "source_doc": source_doc,
+                }
             )
             relations_payload.extend(version_rels)
         remapped = []
@@ -325,7 +345,14 @@ async def _stage_chat_graph(
     except Exception:
         logger.exception("Chat entity resolution failed for %s; staging unresolved entities", role)
         entities_payload = [
-            {"entity_id": e.name, "name": e.name, "entity_type": e.entity_type}
+            {
+                "entity_id": e.name,
+                "name": e.name,
+                "entity_type": e.entity_type,
+                "origin": origin,
+                "verified": bool(verified),
+                "source_doc": source_doc,
+            }
             for e in extraction.entities
         ]
         relations_payload = [r.model_dump() for r in extraction.relations]
@@ -341,6 +368,9 @@ async def _stage_chat_graph(
             "source_id": f"chat:{message_id}",
             "owner_user_id": owner_user_id,
             "role": role,
+            "origin": origin,
+            "verified": bool(verified),
+            "source_doc": source_doc,
             "acl_scope": chat_acl,
             "ingested_at": datetime.now(UTC).isoformat(),
             "entities": entities_payload,
@@ -569,6 +599,9 @@ async def send_message(
         message_id=user_msg_id,
         owner_user_id=current_user.user_id,
         role="user",
+        origin="conversation",
+        verified=False,
+        source_doc=None,
     )
 
     # Build chat history for rewriting from prior turns
@@ -662,6 +695,15 @@ async def send_message(
             answer_id = state.get("answer_id")
             metadata = _thread_answer_metadata(
                 state, thread_scope=scope, owner_user_id=current_user.user_id
+            )
+            answer_verified = source_kind in {"docs", "web"} and bool(raw_evidence)
+            answer_source_doc = next(
+                (
+                    str(getattr(ev, "doc_id"))
+                    for ev in raw_evidence
+                    if getattr(ev, "doc_id", None)
+                ),
+                None,
             )
 
             citations = [
@@ -758,6 +800,9 @@ async def send_message(
                     message_id=asst_msg_id,
                     owner_user_id=current_user.user_id,
                     role="assistant",
+                    source_kind=source_kind,
+                    verified=answer_verified,
+                    source_doc=answer_source_doc,
                 )
 
             final_msg = {
@@ -826,6 +871,11 @@ async def send_message(
     answer_id = state.get("answer_id")
     metadata = _thread_answer_metadata(
         state, thread_scope=scope, owner_user_id=current_user.user_id
+    )
+    answer_verified = source_kind in {"docs", "web"} and bool(raw_evidence)
+    answer_source_doc = next(
+        (str(getattr(ev, "doc_id")) for ev in raw_evidence if getattr(ev, "doc_id", None)),
+        None,
     )
 
     citations = [
@@ -918,6 +968,9 @@ async def send_message(
         message_id=asst_msg_id,
         owner_user_id=current_user.user_id,
         role="assistant",
+        source_kind=source_kind,
+        verified=answer_verified,
+        source_doc=answer_source_doc,
     )
     await session.flush()
 

@@ -133,6 +133,11 @@ class OutboxWorker:
                             "message_id": message_id,
                             "owner_user_id": owner_user_id or "",
                             "source_kind": "chat",
+                            "origin": ent.get("origin", payload.get("origin", "conversation")),
+                            "verified": bool(
+                                ent.get("verified", payload.get("verified", False))
+                            ),
+                            "source_doc": ent.get("source_doc", payload.get("source_doc")),
                             "aliases": ent.get("aliases", []),
                         },
                     )

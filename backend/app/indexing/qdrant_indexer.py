@@ -227,6 +227,9 @@ class EntityVectorIndex:
         type_group: str,
         owner_user_id: str | None,
         acl_scope: ACLScope | None = None,
+        origin: str = "document",
+        verified: bool = True,
+        source_doc: str | None = None,
     ) -> None:
         text = f"{name} [{entity_type}]"
         dense = await self.embedding_service.aembed_query_dense(text)
@@ -239,6 +242,9 @@ class EntityVectorIndex:
             "owner_user_id": owner_user_id or "",
             "acl_scope": scope.model_dump(mode="json"),
             "scope_key": scope.scope_key(),
+            "origin": origin,
+            "verified": bool(verified),
+            "source_doc": source_doc,
         }
         await self.client.upsert(
             collection_name=self.collection_name,
