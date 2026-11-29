@@ -4,8 +4,9 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Any
 
+from app.core.acl import ACLScope
 from app.core.config import get_settings
-from app.domain.ids import normalize_entity_name
+from app.domain.ids import generate_entity_id, normalize_entity_name
 from app.retrieval.embeddings import get_embedding_service
 
 logger = logging.getLogger(__name__)
@@ -236,8 +237,33 @@ class ResolvedMention:
     score: float = 1.0
 
 
+def _record_acl_scope(record: dict[str, Any]) -> ACLScope | None:
+    raw = record.get("acl_scope")
+    if isinstance(raw, ACLScope):
+        return raw
+    if isinstance(raw, dict):
+        return ACLScope.from_payload(raw)
+    return None
+
+
+def _record_in_scope(record: dict[str, Any], scope: ACLScope) -> bool:
+    """Reject cached/registry records that belong to a different ACL audience."""
+    record_scope = _record_acl_scope(record)
+    if record_scope is not None:
+        return record_scope.scope_key() == scope.scope_key()
+
+    owner = str(record.get("owner_user_id") or "")
+    if scope.public():
+        return not owner
+    if scope.shared_scopes:
+        return not owner and any(
+            shared in scope.shared_scopes for shared in str(record.get("shared_scope") or "").split(",")
+        )
+    return owner == scope.owner_user_id
+
+
 class IngestionEntityResolver:
-    """Resolve extracted mentions against owner-scoped Qdrant entity vectors.
+    """Resolve extracted mentions against scope-exact Qdrant entity vectors.
 
     Qdrant payload is minimal (entity_id/type_group/owner_user_id). Canonical entity
     metadata lives in-memory/DB entity registry; entity<->source links live in Postgres
@@ -255,7 +281,7 @@ class IngestionEntityResolver:
         self.top_k = settings.ENTITY_RESOLUTION_TOP_K
         self._entity_index = entity_index
         self._session = session
-        self._local_cache: dict[tuple[str, str, str], ResolvedMention] = {}
+        self._local_cache: dict[tuple[str, str, str, str], ResolvedMention] = {}
         self._registry: dict[str, dict[str, Any]] = {}
         self._pending_mentions: dict[tuple[str, str, str | None], dict[str, Any]] = {}
 
@@ -267,9 +293,10 @@ class IngestionEntityResolver:
             self._entity_index = EntityVectorIndex()
         return self._entity_index
 
-    async def _lookup_entity(self, entity_id: str) -> dict[str, Any] | None:
-        if entity_id in self._registry:
-            return self._registry[entity_id]
+    async def _lookup_entity(self, entity_id: str, acl_scope: ACLScope) -> dict[str, Any] | None:
+        cached = self._registry.get(entity_id)
+        if cached is not None:
+            return cached if _record_in_scope(cached, acl_scope) else None
         if self._session is None:
             return None
         try:
@@ -291,14 +318,22 @@ class IngestionEntityResolver:
                 "type_group": row.type_group,
                 "aliases": list(row.aliases or []),
                 "owner_user_id": row.owner_user_id,
+                "acl_scope": getattr(row, "acl_scope", None),
             }
+            if not _record_in_scope(rec, acl_scope):
+                return None
             self._registry[entity_id] = rec
             return rec
         except Exception:
             logger.debug("Entity registry lookup failed for %s", entity_id, exc_info=True)
             return None
 
-    async def _upsert_entity_record(self, resolved: ResolvedMention, owner_user_id: str | None) -> None:
+    async def _upsert_entity_record(
+        self,
+        resolved: ResolvedMention,
+        owner_user_id: str | None,
+        acl_scope: ACLScope,
+    ) -> None:
         self._registry[resolved.entity_id] = {
             "entity_id": resolved.entity_id,
             "name": resolved.name,
@@ -306,6 +341,7 @@ class IngestionEntityResolver:
             "type_group": resolved.type_group,
             "aliases": list(resolved.aliases),
             "owner_user_id": owner_user_id,
+            "acl_scope": acl_scope,
         }
         if self._session is None:
             return
@@ -319,22 +355,26 @@ class IngestionEntityResolver:
                     select(EntityRecord).where(EntityRecord.entity_id == resolved.entity_id)
                 )
             ).scalar_one_or_none()
+            scope_payload = acl_scope.model_dump(mode="json")
             if existing is None:
-                self._session.add(
-                    EntityRecord(
-                        entity_id=resolved.entity_id,
-                        canonical_name=resolved.name,
-                        entity_type=resolved.entity_type,
-                        type_group=resolved.type_group,
-                        owner_user_id=owner_user_id,
-                        aliases=list(resolved.aliases),
-                    )
+                record = EntityRecord(
+                    entity_id=resolved.entity_id,
+                    canonical_name=resolved.name,
+                    entity_type=resolved.entity_type,
+                    type_group=resolved.type_group,
+                    owner_user_id=owner_user_id,
+                    aliases=list(resolved.aliases),
                 )
+                if hasattr(record, "acl_scope"):
+                    record.acl_scope = scope_payload
+                self._session.add(record)
             else:
                 existing.canonical_name = resolved.name
                 existing.entity_type = resolved.entity_type
                 existing.type_group = resolved.type_group
                 existing.aliases = list(dict.fromkeys([*(existing.aliases or []), *resolved.aliases]))
+                if hasattr(existing, "acl_scope"):
+                    existing.acl_scope = scope_payload
         except Exception:
             logger.debug("Failed to upsert EntityRecord for %s", resolved.entity_id, exc_info=True)
 
@@ -414,16 +454,20 @@ class IngestionEntityResolver:
         *,
         name: str,
         entity_type: str,
-        owner_user_id: str | None,
+        owner_user_id: str | None = None,
+        acl_scope: ACLScope | None = None,
         doc_id: str | None = None,
         source_id: str | None = None,
         chunk_id: str | None = None,
     ) -> tuple[ResolvedMention, list[dict[str, str]]]:
-        """Resolve a mention to canonical entity. Returns (mention, extra_relations)."""
-        from app.domain.ids import generate_entity_id
+        """Resolve a mention to a canonical entity inside one exact ACL scope."""
+        scope = acl_scope or (
+            ACLScope.owner(owner_user_id) if owner_user_id else ACLScope.public()
+        )
+        scope_key = scope.scope_key()
 
         tg = type_group(entity_type)
-        cache_key = (owner_user_id or "", _norm_text(name), tg)
+        cache_key = (owner_user_id or "", scope_key, _norm_text(name), tg)
         if cache_key in self._local_cache:
             cached = self._local_cache[cache_key]
             await self._record_mention(
@@ -442,6 +486,7 @@ class IngestionEntityResolver:
             entity_type=entity_type,
             type_group=tg,
             owner_user_id=owner_user_id,
+            acl_scope=scope,
             limit=self.top_k,
             threshold=0.0,
         )
@@ -450,10 +495,14 @@ class IngestionEntityResolver:
         best_rec: dict[str, Any] | None = None
         for cand in candidates:
             entity_id = str(cand.get("entity_id") or "")
-            rec = await self._lookup_entity(entity_id)
+            rec = await self._lookup_entity(entity_id, scope)
             if rec is None:
-                # Fallback for fakes/tests that attach internal name
-                if cand.get("_name"):
+                # Fallback for fakes/tests that attach internal name. Candidates
+                # must still carry the exact scope key before they can merge.
+                candidate_scope_key = cand.get("scope_key")
+                if cand.get("_name") and (
+                    candidate_scope_key is None or str(candidate_scope_key) == scope_key
+                ):
                     rec = {
                         "entity_id": entity_id,
                         "name": str(cand.get("_name")),
@@ -461,6 +510,7 @@ class IngestionEntityResolver:
                         "type_group": tg,
                         "aliases": [str(cand.get("_name"))],
                         "owner_user_id": owner_user_id,
+                        "acl_scope": scope,
                     }
                     self._registry[entity_id] = rec
                 else:
@@ -499,10 +549,11 @@ class IngestionEntityResolver:
                 entity_type=resolved.entity_type,
                 type_group=tg,
                 owner_user_id=owner_user_id,
+                acl_scope=scope,
             )
-            await self._upsert_entity_record(resolved, owner_user_id)
+            await self._upsert_entity_record(resolved, owner_user_id, scope)
         else:
-            canonical_entity_id = generate_entity_id(name, entity_type)
+            canonical_entity_id = generate_entity_id(name, entity_type, acl_scope=scope)
             resolved = ResolvedMention(
                 original_name=name,
                 original_type=entity_type,
@@ -521,8 +572,9 @@ class IngestionEntityResolver:
                 entity_type=resolved.entity_type,
                 type_group=tg,
                 owner_user_id=owner_user_id,
+                acl_scope=scope,
             )
-            await self._upsert_entity_record(resolved, owner_user_id)
+            await self._upsert_entity_record(resolved, owner_user_id, scope)
 
         await self._record_mention(
             entity_id=resolved.entity_id,
@@ -544,6 +596,7 @@ class IngestionEntityResolver:
                     base_name=base,
                     entity_type=resolved.entity_type,
                     owner_user_id=owner_user_id,
+                    acl_scope=scope,
                     doc_id=doc_id,
                     source_id=source_id,
                     chunk_id=chunk_id,
@@ -552,13 +605,14 @@ class IngestionEntityResolver:
                     # Show versioned name as alias on base node for discoverability.
                     if resolved.name not in base_resolved.aliases:
                         base_resolved.aliases = list(dict.fromkeys([*base_resolved.aliases, resolved.name]))
-                        await self._upsert_entity_record(base_resolved, owner_user_id)
+                        await self._upsert_entity_record(base_resolved, owner_user_id, scope)
                         await self.entity_index.upsert_entity(
                             entity_id=base_resolved.entity_id,
                             name=base_resolved.name,
                             entity_type=base_resolved.entity_type,
                             type_group=base_resolved.type_group,
                             owner_user_id=owner_user_id,
+                            acl_scope=scope,
                         )
                     extra_relations.append(
                         {
@@ -582,14 +636,14 @@ class IngestionEntityResolver:
         base_name: str,
         entity_type: str,
         owner_user_id: str | None,
+        acl_scope: ACLScope,
         doc_id: str | None,
         source_id: str | None,
         chunk_id: str | None = None,
     ) -> tuple[ResolvedMention, list[dict[str, str]]]:
-        from app.domain.ids import generate_entity_id
-
+        scope_key = acl_scope.scope_key()
         tg = type_group(entity_type)
-        cache_key = (owner_user_id or "", _norm_text(base_name), tg)
+        cache_key = (owner_user_id or "", scope_key, _norm_text(base_name), tg)
         if cache_key in self._local_cache:
             cached = self._local_cache[cache_key]
             await self._record_mention(
@@ -608,6 +662,7 @@ class IngestionEntityResolver:
             entity_type=entity_type,
             type_group=tg,
             owner_user_id=owner_user_id,
+            acl_scope=acl_scope,
             limit=self.top_k,
             threshold=0.0,
         )
@@ -615,8 +670,11 @@ class IngestionEntityResolver:
         best_rec = None
         for cand in candidates:
             entity_id = str(cand.get("entity_id") or "")
-            rec = await self._lookup_entity(entity_id)
-            if rec is None and cand.get("_name"):
+            rec = await self._lookup_entity(entity_id, acl_scope)
+            candidate_scope_key = cand.get("scope_key")
+            if rec is None and cand.get("_name") and (
+                candidate_scope_key is None or str(candidate_scope_key) == scope_key
+            ):
                 rec = {
                     "entity_id": entity_id,
                     "name": str(cand.get("_name")),
@@ -624,6 +682,7 @@ class IngestionEntityResolver:
                     "type_group": tg,
                     "aliases": [str(cand.get("_name"))],
                     "owner_user_id": owner_user_id,
+                    "acl_scope": acl_scope,
                 }
                 self._registry[entity_id] = rec
             if rec is None:
@@ -651,7 +710,7 @@ class IngestionEntityResolver:
                 score=float(best.get("_score", 1.0)),
             )
         else:
-            canonical_entity_id = generate_entity_id(base_name, entity_type)
+            canonical_entity_id = generate_entity_id(base_name, entity_type, acl_scope=acl_scope)
             resolved = ResolvedMention(
                 original_name=base_name,
                 original_type=entity_type,
@@ -670,8 +729,9 @@ class IngestionEntityResolver:
                 entity_type=resolved.entity_type,
                 type_group=tg,
                 owner_user_id=owner_user_id,
+                acl_scope=acl_scope,
             )
-        await self._upsert_entity_record(resolved, owner_user_id)
+        await self._upsert_entity_record(resolved, owner_user_id, acl_scope)
         await self._record_mention(
             entity_id=resolved.entity_id,
             entity_type=resolved.entity_type,

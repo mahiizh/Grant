@@ -53,3 +53,83 @@ jobs:
 
       - name: Run Unit Tests
         run: uv run --directory backend pytest tests/unit -v
+
+  test-gate:
+    name: Test Gate (unit + integration + ACL + zero-leak eval)
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: graphrag_lab_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d graphrag_lab_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+
+      qdrant:
+        image: qdrant/qdrant:v1.13.2
+        ports:
+          - 6333:6333
+        options: >-
+          --health-cmd "bash -c 'exec 3<>/dev/tcp/127.0.0.1/6333' || exit 1"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+
+      neo4j:
+        image: neo4j:5.26-community
+        env:
+          NEO4J_AUTH: neo4j/graphrag_password
+        ports:
+          - 7688:7687
+          - 7475:7474
+        options: >-
+          --health-cmd "cypher-shell -u neo4j -p graphrag_password 'RETURN 1'"
+          --health-interval 10s --health-timeout 10s --health-retries 12
+
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+
+    env:
+      POSTGRES_HOST: localhost
+      POSTGRES_PORT: 5432
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: graphrag_lab_test
+      QDRANT_HOST: localhost
+      QDRANT_PORT: 6333
+      QDRANT_COLLECTION: grant_chunks_test
+      QDRANT_ENTITY_COLLECTION: grant_entities_test
+      NEO4J_URI: bolt://localhost:7688
+      NEO4J_USER: neo4j
+      NEO4J_PASSWORD: graphrag_password
+      REDIS_HOST: localhost
+      REDIS_PORT: 6379
+      REDIS_DB: 1
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          version: "latest"
+          enable-cache: true
+
+      - name: Set up Python
+        run: uv python install 3.11
+
+      - name: Install dependencies
+        run: uv sync --directory backend --group dev
+
+      - name: Run Test Gate
+        run: make test-gate

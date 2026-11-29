@@ -1,4 +1,4 @@
-.PHONY: help dev migrate test test-unit eval eval-compare calibrate-judge lint format typecheck check up down logs ps clean frontend-dev frontend-build
+.PHONY: help dev migrate test test-unit test-int test-gate eval eval-zero-leak eval-compare lint format typecheck check up down logs ps clean frontend-dev frontend-build
 
 # Keep Compose and the backend on the same env file. Fall back to .env.example
 # so `make up` still works before the first `cp .env.example .env`.
@@ -11,6 +11,8 @@ help:
 	@echo "  make frontend-dev   - Run React Vite development server (port 3000)"
 	@echo "  make frontend-build - Build production frontend bundle"
 	@echo "  make test           - Run all unit and CI eval gate tests"
+	@echo "  make test-gate      - Run isolated unit + integration + ACL safety gate"
+	@echo "  make ingest         - OFFLINE EVAL ONLY: ingest corpus/ into live stores (do not use for normal app setup)"
 	@echo "  make eval           - Clean-ingest into an isolated DB/collection and score the golden test split"
 	@echo "  make eval-compare   - Run dense/sparse/hybrid/full/graph_forced on the same split and print one comparison table"
 	@echo "  make lint           - Run Ruff linter"
@@ -36,14 +38,25 @@ frontend-dev:
 frontend-build:
 	cd frontend && npm run build
 
+# tests/gate_runner.py pins the isolated store names before pytest loads
+# conftest, so the gate works identically under cmd.exe and POSIX shells.
+TEST_UV := uv run --directory backend python -m tests.gate_runner
+
 test:
 	uv run --directory backend pytest -v
 
 test-unit:
-	uv run --directory backend pytest tests/unit -v
+	$(TEST_UV) tests/unit -v
 
 test-int:
-	uv run --directory backend pytest tests/integration -v -m integration
+	$(TEST_UV) tests/integration -v -m integration
+
+# CI safety gate: hermetic unit suite plus live-container integration/ACL
+# suites. Requires `make up` locally; CI starts equivalent service containers.
+test-gate:
+	$(TEST_UV) tests/unit -v
+	$(TEST_UV) tests/integration -v -m integration
+	$(MAKE) eval-zero-leak
 
 worker:
 	uv run --directory backend python -m app.indexing.outbox_worker
@@ -65,6 +78,9 @@ reconcile: migrate
 # BUDGET_USD=0.50 CONCURRENCY=2 JSON_REPORT=path JUDGE=1 JUDGE_MODEL=... JUDGE_THRESHOLD=0.5
 eval:
 	uv run --directory backend python -m app.tools.eval_cli \
+		--corpus-dir $(or $(CORPUS_DIR),$(CURDIR)/evals/corpus) \
+		--golden-dir $(or $(GOLDEN_DIR),$(CURDIR)/evals/golden) \
+		--acl-manifest $(or $(ACL_MANIFEST),$(CURDIR)/evals/corpus/acl_manifest.json) \
 		--config $(or $(CONFIG),full) \
 		--split $(or $(SPLIT),test) \
 		$(if $(BUDGET_USD),--budget-usd $(BUDGET_USD),) \
@@ -74,6 +90,19 @@ eval:
 		$(if $(JUDGE_MODEL),--judge-model $(JUDGE_MODEL),) \
 		$(if $(JUDGE_THRESHOLD),--judge-threshold $(JUDGE_THRESHOLD),) \
 		$(if $(JSON_REPORT),--json-report $(JSON_REPORT),)
+
+# CI gate for the checked-in ACL zero-leak golden row. Runs retrieval only so no
+# provider quota is needed, against the real isolated PostgreSQL/Qdrant/Neo4j
+# test containers (dedicated eval DB/collection, test Neo4j port 7688).
+eval-zero-leak:
+	uv run --directory backend python -m tests.eval_gate_runner \
+		--corpus-dir $(CURDIR)/evals/corpus \
+		--golden-dir $(CURDIR)/evals/golden \
+		--acl-manifest $(CURDIR)/evals/corpus/acl_manifest.json \
+		--config full \
+		--split test \
+		--no-cache \
+		--retrieval-only
 
 # Honest baseline: same corpus, prompt, model, and split; five retrieval configs
 # with a cold per-config LLM cache. Extra flags: SPLIT=... BUDGET_USD=... JSON_DIR=...

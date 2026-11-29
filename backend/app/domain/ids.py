@@ -1,10 +1,23 @@
 import hashlib
 import re
 
+from app.core.acl import ACLScope
+
+# Legal-form suffixes are metadata, not identity. Strip one trailing suffix so
+# "Acme Inc." and "ACME, LLC" resolve to the same normalized surface.
+LEGAL_SUFFIX_RE = re.compile(
+    r"\b(?:inc|incorporated|llc|ltd|limited|corp|corporation|co|company|"
+    r"gmbh|ag|plc|llp|lp|sarl|sas|bv|pty)\.?$",
+    re.IGNORECASE,
+)
+
 
 def normalize_entity_name(name: str) -> str:
-    """Normalize entity names by lowercasing, stripping extra whitespace and punctuation."""
-    cleaned = re.sub(r"[^\w\s-]", "", name.strip().lower())
+    """Normalize entity names, whitespace, punctuation, and legal suffixes."""
+    spaced = re.sub(r"[^\w\s-]", " ", name.strip().lower())
+    spaced = re.sub(r"\s+", " ", spaced).strip()
+    spaced = LEGAL_SUFFIX_RE.sub("", spaced).strip()
+    cleaned = re.sub(r"[^\w\s-]", "", spaced)
     return re.sub(r"\s+", "_", cleaned)
 
 
@@ -23,11 +36,22 @@ def generate_chunk_id(doc_id: str, chunk_index: int, text_content: str) -> str:
     return f"chk_{doc_id}_{chunk_index:04d}_{content_hash}"
 
 
-def generate_entity_id(name: str, entity_type: str) -> str:
-    """Generate deterministic entity ID based on normalized entity name and type."""
+def generate_entity_id(
+    name: str,
+    entity_type: str,
+    acl_scope: ACLScope | None = None,
+) -> str:
+    """Generate a deterministic entity ID scoped to an exact ACL audience.
+
+    Entities with the same name in different ACL scopes must never share an ID;
+    cross-scope equivalence is represented by SAME_AS edges, not by merging.
+    """
     normalized_name = normalize_entity_name(name)
     type_prefix = re.sub(r"[^\w-]", "", entity_type.strip().lower())[:8]
-    digest = hashlib.sha256(f"{type_prefix}:{normalized_name}".encode()).hexdigest()[:10]
+    scope_key = (acl_scope or ACLScope.public()).scope_key()
+    digest = hashlib.sha256(
+        f"{type_prefix}:{normalized_name}:{scope_key}".encode("utf-8")
+    ).hexdigest()[:10]
     return f"ent_{type_prefix}_{normalized_name[:20]}_{digest}".strip("_")
 
 

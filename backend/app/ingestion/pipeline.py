@@ -213,6 +213,7 @@ class IngestionPipeline:
                             name=ent.name,
                             entity_type=ent.entity_type,
                             owner_user_id=owner_user_id,
+                            acl_scope=chunk.acl_scope,
                             doc_id=parsed.doc_id,
                             source_id=parsed.doc_id,
                             chunk_id=chunk.chunk_id,

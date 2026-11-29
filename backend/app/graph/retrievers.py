@@ -4,6 +4,7 @@ from typing import Any
 from neo4j import AsyncDriver, AsyncGraphDatabase
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.acl import ACLScope
 from app.core.config import get_settings
 from app.core.store_guard import assert_writable_stores
 from app.domain import Evidence
@@ -11,6 +12,28 @@ from app.observability.stage_timing import timed_async_stage
 from app.retrieval.filters import RetrievalFilter
 
 logger = logging.getLogger(__name__)
+
+
+def same_as_traversal_clause(
+    filter_criteria: RetrievalFilter,
+    *,
+    source_alias: str = "a",
+    target_alias: str = "b",
+    rel_alias: str = "r",
+) -> tuple[str, dict[str, Any]]:
+    """Guard SAME_AS traversal by requiring both endpoint ACL predicates.
+
+    SAME_AS records cross-scope identity; it must never become a bridge that
+    exposes an entity (or its aliases) to a viewer who cannot see both ends.
+    """
+    source_pred, source_params = filter_criteria.to_cypher_predicate(source_alias)
+    target_pred, target_params = filter_criteria.to_cypher_predicate(target_alias)
+    params = {**source_params, **target_params}
+    clause = (
+        f"(type({rel_alias}) <> 'SAME_AS' "
+        f"OR (({source_pred}) AND ({target_pred})))"
+    )
+    return clause, params
 
 
 class GraphRetriever:
@@ -252,6 +275,18 @@ class GraphRetriever:
         if not mentions:
             return []
 
+        # An owner-only scope with no owner credential must fail closed to the
+        # public audience. Historically a missing owner disabled the filter and
+        # leaked private entity seeds.
+        visible_scope = criteria.acl_scope
+        if not visible_scope.permits(
+            owner_user_id=criteria.owner_user_id,
+            shared_scopes=criteria._viewer_shared_scopes(),
+            is_admin=criteria.is_admin,
+        ):
+            visible_scope = ACLScope.public()
+        search_scope = None if criteria.is_admin else visible_scope
+
         owns_index = self._entity_index is None
         index = self._entity_index or EntityVectorIndex()
         owner_user_id = None if criteria.is_admin else criteria.owner_user_id
@@ -265,6 +300,8 @@ class GraphRetriever:
                     entity_type=mention.entity_type,
                     type_group=type_group(mention.entity_type),
                     owner_user_id=owner_user_id,
+                    acl_scope=search_scope,
+                    unfiltered=criteria.is_admin,
                     limit=top_k,
                     threshold=threshold,
                 )

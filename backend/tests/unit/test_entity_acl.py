@@ -20,9 +20,10 @@ def test_acl_scope_union_never_widens_to_public() -> None:
     shared_a = ACLScope.shared("shared-analytics")
     shared_b = ACLScope.shared("shared-finance")
     merged_shared = shared_a.union(shared_b)
-    assert merged_shared.shared_scope == "shared-analytics"
+    assert merged_shared.shared_scopes == frozenset({"shared-analytics", "shared-finance"})
     assert merged_shared.permits(shared_scopes={"shared-analytics"})
-    assert not merged_shared.permits(shared_scopes={"shared-finance"})
+    assert merged_shared.permits(shared_scopes={"shared-finance"})
+    assert not merged_shared.permits(shared_scopes={"shared-other"})
 
 
 def test_entity_acl_leak_owner_ingested_before_shared() -> None:

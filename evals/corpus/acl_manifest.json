@@ -1,0 +1,5 @@
+{
+  "acl_shared_g.md": {"shared_scope": "shared-operations"},
+  "acl_private_b.md": {"owner_user_id": "usr_bob_02"},
+  "acl_private_a.md": {"owner_user_id": "usr_alice_01"}
+}

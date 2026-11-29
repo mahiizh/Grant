@@ -17,28 +17,24 @@ class RetrievalFilter(BaseModel):
     owner_user_id: str | None = None
     is_admin: bool = False
 
+    def _viewer_shared_scopes(self) -> frozenset[str]:
+        """Shared grants selected for this query boundary (not all credentials).
+
+        A caller must explicitly request a shared scope to query it; merely
+        being a member does not implicitly widen every Ask to that scope.
+        """
+        scopes = set(self.acl_scope.shared_scopes)
+        if self.acl_scope.shared_scope:
+            scopes.add(self.acl_scope.shared_scope)
+        return frozenset(scopes)
+
     @staticmethod
     def _payload_acl_scope(payload: dict[str, Any]) -> ACLScope | None:
         """Parse a store payload, default-denying unusable ACL metadata."""
         acl = payload.get("acl_scope")
 
         if isinstance(acl, dict):
-            owner = acl.get("owner_user_id")
-            shared = acl.get("shared_scope")
-            # Legacy restricted payloads (roles/groups/tenant) have no modern
-            # equivalent and are denied before any public fallback is considered.
-            legacy_restricted = any(
-                acl.get(key) for key in ("tenant_id", "allowed_roles", "allowed_groups")
-            )
-            if legacy_restricted:
-                return None
-            if owner is not None or shared is not None:
-                return ACLScope(owner_user_id=owner or None, shared_scope=shared or None)
-            # ``ACLScope.public().model_dump()`` contains both keys with null
-            # values. Older public payloads only carry an explicit public flag.
-            if "owner_user_id" in acl or "shared_scope" in acl or acl.get("is_public") is True:
-                return ACLScope.public()
-            return None
+            return ACLScope.from_payload(acl)
 
         if payload.get("acl_is_public") is True:
             return ACLScope.public()
@@ -58,7 +54,7 @@ class RetrievalFilter(BaseModel):
 
         return chunk.acl_scope.permits(
             owner_user_id=self.owner_user_id,
-            shared_scope=self.acl_scope.shared_scope,
+            shared_scopes=self._viewer_shared_scopes(),
             is_admin=self.is_admin,
         )
 
@@ -71,17 +67,19 @@ class RetrievalFilter(BaseModel):
         if scope is None:
             return False
 
-        payload_owner = payload.get("owner_user_id") or scope.owner_user_id
-        if (
-            not self.is_admin
-            and payload_owner is not None
-            and payload_owner != self.owner_user_id
-        ):
-            return False
+        allowed_owners = set(scope.owner_user_ids)
+        if scope.owner_user_id:
+            allowed_owners.add(scope.owner_user_id)
+        payload_owner = payload.get("owner_user_id")
+        if not self.is_admin:
+            if allowed_owners and self.owner_user_id not in allowed_owners:
+                return False
+            if payload_owner and str(payload_owner) != self.owner_user_id and str(payload_owner) not in allowed_owners:
+                return False
 
         return scope.permits(
             owner_user_id=self.owner_user_id,
-            shared_scope=self.acl_scope.shared_scope,
+            shared_scopes=self._viewer_shared_scopes(),
             is_admin=self.is_admin,
         )
 
@@ -114,11 +112,11 @@ class RetrievalFilter(BaseModel):
                 ]
             )
 
-        if self.acl_scope.shared_scope is not None:
+        for shared_scope in sorted(self._viewer_shared_scopes()):
             acl_should.append(
                 models.FieldCondition(
                     key="acl_scope.shared_scope",
-                    match=models.MatchValue(value=self.acl_scope.shared_scope),
+                    match=models.MatchValue(value=shared_scope),
                 )
             )
 
@@ -161,19 +159,29 @@ class RetrievalFilter(BaseModel):
 
     def to_cypher_predicate(self, node_alias: str = "n") -> tuple[str, dict[str, Any]]:
         """Build a parameterized Cypher ACL predicate for a node or relationship."""
+        viewer_shared = self._viewer_shared_scopes()
+        owners = set(self.acl_scope.owner_user_ids)
+        if self.owner_user_id:
+            owners.add(self.owner_user_id)
         params: dict[str, Any] = {
             "acl_owner_user_id": self.owner_user_id or "",
             "acl_shared_scope": self.acl_scope.shared_scope,
             "acl_is_admin": self.is_admin,
+            "acl_owner_user_ids": sorted(owners),
+            "acl_shared_scopes": sorted(viewer_shared),
         }
         alias = node_alias
         owner_clause = (
             f"($acl_owner_user_id <> ''"
             f" AND coalesce({alias}.owner_user_id, '') = $acl_owner_user_id)"
+            " OR any(x IN $acl_owner_user_ids WHERE "
+            f"coalesce({alias}.owner_user_id, '') = x)"
         )
         shared_clause = (
             "($acl_shared_scope IS NOT NULL"
             f" AND coalesce({alias}.shared_scope, '') = $acl_shared_scope)"
+            " OR any(s IN $acl_shared_scopes WHERE "
+            f"coalesce({alias}.shared_scope, '') = s)"
         )
         # Default-deny: only nodes explicitly marked public are visible without
         # an owner/shared match. Legacy acl_* properties are intentionally not

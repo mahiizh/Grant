@@ -32,6 +32,7 @@ import asyncpg  # type: ignore[import-untyped]  # noqa: E402
 from qdrant_client import AsyncQdrantClient, models  # noqa: E402
 from sqlalchemy import text  # noqa: E402
 
+from app.core.acl import ACLScope  # noqa: E402
 from app.core.config import get_settings  # noqa: E402
 from app.core.store_guard import assert_writable_stores  # noqa: E402
 from app.db.postgres import (  # noqa: E402
@@ -42,7 +43,11 @@ from app.db.postgres import (  # noqa: E402
 )
 from app.evaluation.datasets import GoldenDataset, SplitType  # noqa: E402
 from app.evaluation.judge import AnswerJudge  # noqa: E402
-from app.evaluation.runner import BenchmarkReport, EvaluationRunner  # noqa: E402
+from app.evaluation.runner import (  # noqa: E402
+    BenchmarkReport,
+    EvaluationRunner,
+    acl_gate_failed,
+)
 from app.indexing.outbox_worker import OutboxWorker  # noqa: E402
 from app.indexing.qdrant_indexer import QdrantIndexer  # noqa: E402
 from app.ingestion.corpus import iter_corpus_files  # noqa: E402
@@ -166,7 +171,48 @@ async def _reset_qdrant_collection() -> None:
     )
 
 
-async def _ingest_corpus(corpus_dir: Path) -> None:
+def _load_acl_manifest(
+    corpus_dir: Path,
+    manifest_path: str | Path | None = None,
+) -> dict[str, ACLScope]:
+    """Load per-file ACL declarations for a corpus.
+
+    Files without an entry stay public. The manifest is explicit so a golden
+    row can assert caller-specific visibility without depending on developer
+    data or frontmatter support in the pipeline.
+    """
+    path = (
+        Path(manifest_path).expanduser().resolve()
+        if manifest_path
+        else corpus_dir / "acl_manifest.json"
+    )
+    if not path.exists():
+        if manifest_path:
+            raise FileNotFoundError(f"ACL manifest not found at: {path}")
+        return {}
+
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(payload, dict):
+        raise ValueError(f"ACL manifest must be a JSON object: {path}")
+
+    known_files = {file_path.name for file_path in iter_corpus_files(corpus_dir)}
+    scopes: dict[str, ACLScope] = {}
+    for filename, entry in payload.items():
+        if not isinstance(filename, str) or Path(filename).name != filename:
+            raise ValueError(f"Unsafe ACL manifest filename: {filename!r}")
+        if filename not in known_files:
+            raise ValueError(f"ACL manifest references unknown corpus file: {filename!r}")
+        if not isinstance(entry, dict):
+            raise ValueError(f"ACL manifest entry for {filename!r} must be an object")
+        scopes[filename] = ACLScope(
+            owner_user_id=entry.get("owner_user_id"),
+            shared_scope=entry.get("shared_scope"),
+        )
+    print(f"ACL manifest: {path} ({len(scopes)} scoped files).")
+    return scopes
+
+
+async def _ingest_corpus(corpus_dir: Path, acl_scopes: dict[str, ACLScope]) -> None:
     await announce_database_identity()
     await verify_schema()
 
@@ -174,8 +220,14 @@ async def _ingest_corpus(corpus_dir: Path) -> None:
 
     ingested = 0
     for path in files:
+        scope = acl_scopes.get(path.name, ACLScope.public())
         async with get_session() as session:
-            await IngestionPipeline.ingest_file(session=session, file_path=path)
+            await IngestionPipeline.ingest_file(
+                session=session,
+                file_path=path,
+                acl_scope=scope,
+                owner_user_id=scope.owner_user_id,
+            )
         ingested += 1
 
     processed = await OutboxWorker().drain()
@@ -306,6 +358,8 @@ def _write_json_report(report: BenchmarkReport, path: Path) -> None:
         "overall_intervals": report.overall_intervals,
         "judge_model": report.judge_model,
         "judge_threshold": report.judge_threshold,
+        "acl_gate_passed": report.acl_gate_passed,
+        "acl_gate_failures": report.acl_gate_failures,
         "summary": report.summary,
         "per_question": report.per_question,
     }
@@ -332,11 +386,13 @@ def configure_llm_cache(config: RetrievalConfig, fresh: bool = False) -> Path:
 async def prepare_eval(
     corpus_dir: str | Path | None = None,
     golden_dir: str | Path | None = None,
+    acl_manifest: str | Path | None = None,
 ) -> GoldenDataset:
     """Recreate and ingest the isolated eval stores, then load user-supplied golden rows."""
     _check_isolation()
     corpus_path = _corpus_dir(str(corpus_dir) if corpus_dir is not None else None)
     golden_path = _golden_dir(str(golden_dir) if golden_dir is not None else None)
+    acl_scopes = _load_acl_manifest(corpus_path, acl_manifest)
 
     print(f"Eval PostgreSQL database: {get_settings().POSTGRES_DB}")
     print(f"Eval Qdrant collection:   {get_settings().QDRANT_COLLECTION}")
@@ -346,7 +402,7 @@ async def prepare_eval(
     await _recreate_eval_database()
     _run_alembic_upgrade()
     await _reset_qdrant_collection()
-    await _ingest_corpus(corpus_path)
+    await _ingest_corpus(corpus_path, acl_scopes)
     existing_chunk_ids = await _verify_ingest()
     return _load_dataset(existing_chunk_ids, golden_path)
 
@@ -406,6 +462,7 @@ async def _run(args: argparse.Namespace) -> int:
     dataset = await prepare_eval(
         corpus_dir=getattr(args, "corpus_dir", None),
         golden_dir=getattr(args, "golden_dir", None),
+        acl_manifest=getattr(args, "acl_manifest", None),
     )
     split: SplitType | None = None if args.split == "all" else args.split
 
@@ -422,11 +479,19 @@ async def _run(args: argparse.Namespace) -> int:
         judge_threshold=args.judge_threshold,
     )
     _print_report(report)
+    if report.summary.get("acl_gate_checked"):
+        status = "PASS" if report.acl_gate_passed else "FAIL"
+        print(f"ACL zero-leak gate: {status} ({len(report.acl_gate_failures)} failure(s))")
+        for failure in report.acl_gate_failures:
+            print(
+                f"  {failure['id']}: leaked={failure['leaked_doc_ids']} "
+                f"missing={failure['missing_visible_doc_ids']}"
+            )
 
     if args.json_report:
         _write_json_report(report, Path(args.json_report))
 
-    return 0
+    return 1 if acl_gate_failed(report) else 0
 
 
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -440,6 +505,14 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--golden-dir",
         default=_BOOTSTRAP.EVAL_GOLDEN_DIR,
         help="Directory containing golden *.jsonl files. Defaults to EVAL_GOLDEN_DIR.",
+    )
+    parser.add_argument(
+        "--acl-manifest",
+        default=None,
+        help=(
+            "Optional JSON file mapping corpus filenames to owner/shared ACL scopes. "
+            "Defaults to acl_manifest.json in the corpus directory when present."
+        ),
     )
     parser.add_argument(
         "--split",

@@ -9,7 +9,12 @@ from app.core.acl import ACLScope
 from app.core.config import get_settings
 from app.evaluation.answer_metrics import answer_accuracy
 from app.evaluation.bootstrap import bootstrap_interval
-from app.evaluation.datasets import GoldenDataset, GoldenQuestion, SplitType
+from app.evaluation.datasets import (
+    GoldenDataset,
+    GoldenQuestion,
+    SplitType,
+    evaluate_acl_visibility,
+)
 from app.evaluation.judge import AnswerJudge
 from app.evaluation.retrieval_metrics import (
     hit_rate_at_k,
@@ -63,6 +68,8 @@ class BenchmarkReport:
     overall_intervals: dict[str, dict[str, float | int]] = field(default_factory=dict)
     judge_model: str | None = None
     judge_threshold: float | None = None
+    acl_gate_passed: bool = True
+    acl_gate_failures: list[dict[str, Any]] = field(default_factory=list)
     summary: dict[str, Any] = field(default_factory=dict)
 
 
@@ -213,6 +220,14 @@ class EvaluationRunner:
             "answer_accuracy": answer_correct,
         }
 
+        acl_gate = evaluate_acl_visibility(question, retrieved_doc_ids)
+        acl_gate_row = {
+            "checked": acl_gate.checked,
+            "passed": acl_gate.passed,
+            "leaked_doc_ids": list(acl_gate.leaked_doc_ids),
+            "missing_visible_doc_ids": list(acl_gate.missing_visible_doc_ids),
+        }
+
         return {
             "id": question.id,
             "category": question.category,
@@ -242,6 +257,7 @@ class EvaluationRunner:
             "doc_metrics": doc_metrics,
             "answer_metrics": answer_metrics,
             "operational": operational,
+            "acl_gate": acl_gate_row,
         }
 
     async def run_benchmark(
@@ -259,8 +275,6 @@ class EvaluationRunner:
         gateway.max_run_budget = self.budget_usd
         gateway.reset_usage()
 
-        admin_scope = ACLScope.public()
-
         router_predictions: list[tuple[str, str]] = []
         per_question: list[dict[str, Any]] = []
         semaphore = asyncio.Semaphore(self.concurrency)
@@ -272,11 +286,26 @@ class EvaluationRunner:
                         f"Run budget ${self.budget_usd:.4f} exhausted before question "
                         f"{question.id} (spent ${gateway.total_spent_usd:.6f})"
                     )
+                # A row with an explicit caller is scored under that caller's
+                # real ACL boundary; only legacy rows fall back to admin/public.
+                caller_owner = question.caller_owner_user_id
+                caller_shared = question.caller_shared_scope
+                if caller_owner is not None or caller_shared is not None:
+                    caller_scope = ACLScope(
+                        owner_user_id=caller_owner,
+                        shared_scope=caller_shared,
+                    )
+                    is_admin = False
+                else:
+                    caller_scope = ACLScope.public()
+                    is_admin = True
+
                 state = await self.orchestrator.run(
                     query=question.query,
                     thread_history=question.thread_turns,
-                    acl_scope=admin_scope,
-                    is_admin=True,
+                    acl_scope=caller_scope,
+                    owner_user_id=caller_owner,
+                    is_admin=is_admin,
                     retrieval_config=self.retrieval_config,
                     retrieval_only=self.retrieval_only,
                     answer_policy="grounded_only",
@@ -290,6 +319,19 @@ class EvaluationRunner:
         # Preserve dataset order in the report even though waves ran concurrently.
         order = {q.id: index for index, q in enumerate(questions)}
         per_question.sort(key=lambda row: order[row["id"]])
+
+        acl_gate_failures: list[dict[str, Any]] = []
+        for row in per_question:
+            gate = row["acl_gate"]
+            if gate["checked"] and not gate["passed"]:
+                acl_gate_failures.append(
+                    {
+                        "id": row["id"],
+                        "leaked_doc_ids": gate["leaked_doc_ids"],
+                        "missing_visible_doc_ids": gate["missing_visible_doc_ids"],
+                    }
+                )
+        acl_gate_passed = not acl_gate_failures
 
         judge = self.judge
         if judge is not None:
@@ -441,6 +483,8 @@ class EvaluationRunner:
             overall_intervals=overall_intervals,
             judge_model=judge_model,
             judge_threshold=judge_threshold,
+            acl_gate_passed=acl_gate_passed,
+            acl_gate_failures=acl_gate_failures,
             summary={
                 "git_sha": git_sha,
                 "split": split or "all",
@@ -463,8 +507,16 @@ class EvaluationRunner:
                 "retrieval_p95_latency_ms": retrieval_p95,
                 "gateway_calls": gateway.total_calls,
                 "gateway_cache_hits": gateway.cache_hits,
+                "acl_gate_checked": any(row["acl_gate"]["checked"] for row in per_question),
+                "acl_gate_passed": acl_gate_passed,
+                "acl_gate_failures": acl_gate_failures,
             },
         )
+
+
+def acl_gate_failed(report: BenchmarkReport) -> bool:
+    """Return True when the zero-leak gate failed; used by CLI exit status."""
+    return not report.acl_gate_passed
 
 
 def _judge_metrics(row: dict[str, Any]) -> dict[str, float]:

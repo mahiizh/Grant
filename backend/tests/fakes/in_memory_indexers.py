@@ -1,6 +1,8 @@
 from collections.abc import Iterable
 from typing import Any
 
+from app.core.acl import ACLScope
+
 
 class FakeQdrantIndexer:
     """In-memory Qdrant indexer fake for tests."""
@@ -574,11 +576,17 @@ class FakeEntityVectorIndex:
         entity_type: str,
         type_group: str,
         owner_user_id: str | None,
+        acl_scope: Any | None = None,
     ) -> None:
+        scope = acl_scope or (
+            ACLScope.owner(owner_user_id) if owner_user_id else ACLScope.public()
+        )
         self._entities[entity_id] = {
             "entity_id": entity_id,
             "type_group": type_group,
             "owner_user_id": owner_user_id or "",
+            "acl_scope": scope.model_dump(mode="json"),
+            "scope_key": scope.scope_key(),
             # internal-only test aid; real Qdrant payload does not store name
             "_name": name,
             "_entity_type": entity_type,
@@ -591,14 +599,21 @@ class FakeEntityVectorIndex:
         entity_type: str,
         type_group: str,
         owner_user_id: str | None,
+        acl_scope: Any | None = None,
+        unfiltered: bool = False,
         limit: int = 5,
         threshold: float = 0.0,
     ) -> list[dict[str, Any]]:
+        if not unfiltered:
+            scope = acl_scope or (
+                ACLScope.owner(owner_user_id) if owner_user_id else ACLScope.public()
+            )
+            expected_key = scope.scope_key()
         out = []
         for rec in self._entities.values():
             if rec.get("type_group") != type_group:
                 continue
-            if owner_user_id and rec.get("owner_user_id") != owner_user_id:
+            if not unfiltered and rec.get("scope_key") != expected_key:
                 continue
             from app.ingestion.entity_resolution import normalize_text_token
 
@@ -611,6 +626,8 @@ class FakeEntityVectorIndex:
                         "entity_id": rec["entity_id"],
                         "type_group": rec["type_group"],
                         "owner_user_id": rec["owner_user_id"],
+                        "scope_key": rec.get("scope_key"),
+                        "acl_scope": rec.get("acl_scope"),
                         "_score": score,
                         "_name": rec.get("_name", ""),
                         "_entity_type": rec.get("_entity_type", ""),

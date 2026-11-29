@@ -1,6 +1,7 @@
 import json
 from collections import Counter
 from collections.abc import Iterator
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
@@ -24,6 +25,15 @@ class GoldenQuestion(BaseModel):
     expected_answer: str | None = None
     expected_doc_ids: list[str] = Field(default_factory=list)
     expected_chunk_ids: list[str] = Field(default_factory=list)
+    # Caller identity for this row. Rows without a caller are scored as an
+    # admin/public run so existing golden sets stay comparable. Rows with a
+    # caller must run under that caller's exact ACL scope.
+    caller_owner_user_id: str | None = None
+    caller_shared_scope: str | None = None
+    # Zero-leak contract: retrieved evidence must contain every visible doc and
+    # never contain a doc that the caller is not allowed to see.
+    expected_visible_doc_ids: list[str] = Field(default_factory=list)
+    expected_hidden_doc_ids: list[str] = Field(default_factory=list)
     expected_entities: list[str] = Field(default_factory=list)
     expected_path: list[str] | None = None
     optimal_strategy: OptimalStrategyType
@@ -32,6 +42,34 @@ class GoldenQuestion(BaseModel):
     # Parent question(s) that must run first in the same orchestrator. Used by
     # paraphrase rows so the cache is populated naturally, never pre-seeded.
     depends_on: list[str] = Field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class ACLGateResult:
+    """Result of the zero-leak visibility gate for one golden question."""
+
+    leaked_doc_ids: tuple[str, ...] = ()
+    missing_visible_doc_ids: tuple[str, ...] = ()
+    checked: bool = False
+
+    @property
+    def passed(self) -> bool:
+        return not self.leaked_doc_ids and not self.missing_visible_doc_ids
+
+
+def evaluate_acl_visibility(
+    question: GoldenQuestion,
+    retrieved_doc_ids: list[str] | set[str] | tuple[str, ...],
+) -> ACLGateResult:
+    """Fail closed when retrieval exposes a hidden doc or misses a required one."""
+    retrieved = set(retrieved_doc_ids)
+    hidden = set(question.expected_hidden_doc_ids)
+    visible = set(question.expected_visible_doc_ids)
+    return ACLGateResult(
+        leaked_doc_ids=tuple(sorted(hidden & retrieved)),
+        missing_visible_doc_ids=tuple(sorted(visible - retrieved)),
+        checked=bool(hidden or visible),
+    )
 
 
 class GoldenDataset:

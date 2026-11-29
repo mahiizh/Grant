@@ -17,6 +17,7 @@ from app.api.schemas.graph import (
 )
 from app.core.auth import AuthenticatedUser, get_current_user
 from app.core.config import get_settings
+from app.graph.retrievers import same_as_traversal_clause
 from app.core.store_guard import assert_writable_stores
 from app.db.models import AnswerRecord, EntityMentionRecord, QueryRecord
 from app.db.postgres import get_db_session
@@ -115,6 +116,8 @@ async def get_graph(
     node_pred = _with_source_kind(node_pred, params, "n", source_kind)
     rel_pred, _ = filter_criteria.to_cypher_predicate("r")
     rel_pred = _with_min_cooccurrence(rel_pred, params, min_cooccurrence)
+    same_as_pred, same_as_params = same_as_traversal_clause(filter_criteria)
+    params.update(same_as_params)
 
     # Counts use the same ACL/source-kind/min-count predicates as the returned
     # rows, but are measured before LIMIT so the UI can report truncation.
@@ -124,6 +127,7 @@ async def get_graph(
     link_b_pred = _with_source_kind(link_b_pred, link_params, "b", source_kind)
     link_rel_pred, link_rel_params = filter_criteria.to_cypher_predicate("r")
     link_params.update(link_rel_params)
+    link_params.update(same_as_params)
     link_rel_pred = _with_min_cooccurrence(link_rel_pred, link_params, min_cooccurrence)
 
     driver = _get_driver()
@@ -149,6 +153,7 @@ async def get_graph(
               AND {link_a_pred}
               AND {link_b_pred}
               AND {link_rel_pred}
+              AND {same_as_pred}
             RETURN count(r) AS total
             """
             link_count_rows = await (await session.run(link_count_cypher, **link_params)).data()
@@ -187,6 +192,7 @@ async def get_graph(
               AND coalesce(a.id, a.doc_id) IN $node_ids
               AND coalesce(b.id, b.doc_id) IN $node_ids
               AND {rel_pred}
+              AND {same_as_pred}
             WITH coalesce(a.id, a.doc_id) AS source,
                  coalesce(b.id, b.doc_id) AS target,
                  type(r) AS label,
@@ -245,6 +251,8 @@ async def get_node_neighbors(
     center_pred = _with_source_kind(center_pred, params, "n", source_kind)
     neighbor_pred = _with_source_kind(neighbor_pred, params, "b", source_kind)
     rel_pred = _with_min_cooccurrence(rel_pred, params, min_cooccurrence)
+    same_as_pred, same_as_params = same_as_traversal_clause(filter_criteria)
+    params.update(same_as_params)
 
     driver = _get_driver()
     nodes: list[GraphNode] = []
@@ -282,6 +290,7 @@ async def get_node_neighbors(
             WHERE (a.id = $id OR a.doc_id = $id)
               AND (b:Document OR b:Entity OR b:Query)
               AND {neighbor_pred} AND {rel_pred}
+              AND {same_as_pred}
             RETURN {VISIBLE_NODE_ID.replace('n.', 'b.')} AS id,
                    coalesce(b.name, b.title, b.raw_query, b.id, b.doc_id) AS name,
                    CASE WHEN b:Document THEN 'document' WHEN b:Query THEN 'query'

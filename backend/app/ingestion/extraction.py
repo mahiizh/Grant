@@ -275,7 +275,7 @@ class EntityRelationExtractor:
         """Convert extracted entities and relations into fully qualified Domain models."""
         domain_entities: dict[str, Entity] = {}
         for ent in result.entities:
-            eid = generate_entity_id(ent.name, ent.entity_type)
+            eid = generate_entity_id(ent.name, ent.entity_type, acl_scope=chunk.acl_scope)
             domain_entities[normalize_entity_name(ent.name)] = Entity(
                 entity_id=eid,
                 name=ent.name,

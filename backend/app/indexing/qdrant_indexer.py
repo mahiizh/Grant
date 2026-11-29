@@ -4,6 +4,7 @@ from typing import Any
 
 from qdrant_client import AsyncQdrantClient, models
 
+from app.core.acl import ACLScope
 from app.core.config import get_settings
 from app.core.store_guard import assert_writable_stores
 from app.retrieval.embeddings import get_embedding_service
@@ -203,8 +204,9 @@ def entity_id_to_point_id(entity_id: str) -> str:
 class EntityVectorIndex:
     """Qdrant collection storing entity embeddings for SBERT-based resolution.
 
-    Payload is intentionally minimal: vector + entity_id + type_group + owner_user_id.
-    Entity-doc/source links live in Postgres entity_mentions and are synced via outbox.
+    Payload carries the canonical scope key so vectors from different ACL
+    audiences can never be merged. Entity-doc/source links live in Postgres
+    entity_mentions and are synced via outbox.
     """
 
     def __init__(self, client: AsyncQdrantClient | None = None) -> None:
@@ -224,13 +226,19 @@ class EntityVectorIndex:
         entity_type: str,
         type_group: str,
         owner_user_id: str | None,
+        acl_scope: ACLScope | None = None,
     ) -> None:
         text = f"{name} [{entity_type}]"
         dense = await self.embedding_service.aembed_query_dense(text)
+        scope = acl_scope or (
+            ACLScope.owner(owner_user_id) if owner_user_id else ACLScope.public()
+        )
         payload = {
             "entity_id": entity_id,
             "type_group": type_group,
             "owner_user_id": owner_user_id or "",
+            "acl_scope": scope.model_dump(mode="json"),
+            "scope_key": scope.scope_key(),
         }
         await self.client.upsert(
             collection_name=self.collection_name,
@@ -250,6 +258,8 @@ class EntityVectorIndex:
         entity_type: str,
         type_group: str,
         owner_user_id: str | None,
+        acl_scope: ACLScope | None = None,
+        unfiltered: bool = False,
         limit: int = 5,
         threshold: float = 0.0,
     ) -> list[dict[str, Any]]:
@@ -259,9 +269,14 @@ class EntityVectorIndex:
         must: list[models.Condition] = [
             models.FieldCondition(key="type_group", match=models.MatchValue(value=type_group))
         ]
-        if owner_user_id:
+        if not unfiltered:
+            scope = acl_scope or (
+                ACLScope.owner(owner_user_id) if owner_user_id else ACLScope.public()
+            )
             must.append(
-                models.FieldCondition(key="owner_user_id", match=models.MatchValue(value=owner_user_id))
+                models.FieldCondition(
+                    key="scope_key", match=models.MatchValue(value=scope.scope_key())
+                )
             )
         flt = models.Filter(must=must)
         res = await self.client.query_points(

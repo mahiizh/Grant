@@ -77,11 +77,18 @@ def test_cypher_predicate_avoids_legacy_acl_properties() -> None:
     clause, params = _bob_filter().to_cypher_predicate("n")
 
     assert not re.search(r"\bn\.acl_\w+", clause)
-    assert "owner_user_ids" not in clause
+    assert "n.owner_user_ids" not in clause
+    assert "n.shared_scopes" not in clause
     assert "n.is_public" in clause
     assert "coalesce(n.is_public, false) = true" in clause
     assert "$acl_is_admin" in clause
-    assert set(params) == {"acl_owner_user_id", "acl_shared_scope", "acl_is_admin"}
+    assert set(params) == {
+        "acl_owner_user_id",
+        "acl_shared_scope",
+        "acl_is_admin",
+        "acl_owner_user_ids",
+        "acl_shared_scopes",
+    }
 
 
 def test_permits_payload_default_denies_missing_or_legacy_restricted_acl() -> None:

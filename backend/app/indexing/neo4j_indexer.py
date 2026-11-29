@@ -6,6 +6,7 @@ from typing import Any
 
 from neo4j import AsyncDriver, AsyncGraphDatabase
 
+from app.core.acl import ACLScope
 from app.core.config import get_settings
 from app.core.store_guard import assert_writable_stores
 
@@ -29,12 +30,16 @@ def _acl_props(acl_scope: dict[str, Any] | None) -> dict[str, Any]:
     legacy_restricted = any(
         scope.get(key) for key in ("tenant_id", "allowed_roles", "allowed_groups")
     )
+    parsed = ACLScope.from_payload(scope)
     return {
         "acl_owner": owner,
         "acl_shared": shared,
         "acl_public": not owner
         and not shared
         and (scope.get("is_public") is True or not legacy_restricted),
+        "acl_scope_key": parsed.scope_key() if parsed is not None else "deny",
+        "acl_owner_ids": parsed.sorted_owner_ids() if parsed is not None else [],
+        "acl_shared_scopes": parsed.sorted_shared_scopes() if parsed is not None else [],
     }
 
 
@@ -73,8 +78,11 @@ class Neo4jIndexer:
             n.name = $name,
             n.entity_type = $entity_type,
             n.acl_scope = $acl_scope,
+            n.scope_key = $acl_scope_key,
             n.owner_user_id = $acl_owner,
             n.shared_scope = $acl_shared,
+            n.owner_user_ids = $acl_owner_ids,
+            n.shared_scopes = $acl_shared_scopes,
             n.is_public = $acl_public,
             n.doc_ids = CASE WHEN $doc_id <> '' THEN [$doc_id] ELSE [] END,
             n.source_ids = CASE WHEN $source_id <> '' THEN [$source_id] ELSE [] END,
@@ -85,25 +93,35 @@ class Neo4jIndexer:
             n.source_kinds = [$source_kind],
             n.url = $url
         ON MATCH SET
-            n.name = $name,
-            n.entity_type = $entity_type,
+            n.name = CASE WHEN $acl_scope_key = coalesce(n.scope_key, '') THEN $name ELSE n.name END,
+            n.entity_type = CASE WHEN $acl_scope_key = coalesce(n.scope_key, '') THEN $entity_type ELSE n.entity_type END,
             n.doc_ids = CASE
-                WHEN $doc_id <> '' AND NOT $doc_id IN coalesce(n.doc_ids, [])
+                WHEN $acl_scope_key = coalesce(n.scope_key, '')
+                     AND $doc_id <> '' AND NOT $doc_id IN coalesce(n.doc_ids, [])
                 THEN coalesce(n.doc_ids, []) + [$doc_id]
                 ELSE coalesce(n.doc_ids, [])
             END,
             n.source_ids = CASE
-                WHEN $source_id <> '' AND NOT $source_id IN coalesce(n.source_ids, [])
+                WHEN $acl_scope_key = coalesce(n.scope_key, '')
+                     AND $source_id <> '' AND NOT $source_id IN coalesce(n.source_ids, [])
                 THEN coalesce(n.source_ids, []) + [$source_id]
                 ELSE coalesce(n.source_ids, [])
             END,
-            n.aliases = REDUCE(acc = coalesce(n.aliases, []), a IN $aliases | CASE WHEN a IN acc OR a = '' THEN acc ELSE acc + [a] END),
-            n.source_kinds = CASE
-                WHEN $source_kind IN coalesce(n.source_kinds, [coalesce(n.source_kind, 'document')])
-                THEN coalesce(n.source_kinds, [coalesce(n.source_kind, 'document')])
-                ELSE coalesce(n.source_kinds, [coalesce(n.source_kind, 'document')]) + [$source_kind]
+            n.aliases = CASE
+                WHEN $acl_scope_key = coalesce(n.scope_key, '')
+                THEN REDUCE(acc = coalesce(n.aliases, []), a IN $aliases | CASE WHEN a IN acc OR a = '' THEN acc ELSE acc + [a] END)
+                ELSE coalesce(n.aliases, [])
             END,
-            n.url = CASE WHEN $url <> '' THEN $url ELSE coalesce(n.url, '') END
+            n.source_kinds = CASE
+                WHEN $acl_scope_key = coalesce(n.scope_key, '')
+                     AND NOT $source_kind IN coalesce(n.source_kinds, [coalesce(n.source_kind, 'document')])
+                THEN coalesce(n.source_kinds, [coalesce(n.source_kind, 'document')]) + [$source_kind]
+                ELSE coalesce(n.source_kinds, [coalesce(n.source_kind, 'document')])
+            END,
+            n.url = CASE
+                WHEN $acl_scope_key = coalesce(n.scope_key, '') AND $url <> '' THEN $url
+                ELSE coalesce(n.url, '')
+            END
         """
         props = properties or {}
         source_id = str(props.get("source_id", props.get("doc_id", "")) or "")
@@ -320,32 +338,100 @@ class Neo4jIndexer:
                 )
 
     async def refresh_entity_props(self, entity_ids: Iterable[str]) -> None:
-        """Recompute source documents and ACLs from Document-MENTIONS edges."""
+        """Recompute source documents and ACL sets from Document-MENTIONS edges.
+
+        Entity ACLs are scope-exact, so linked documents is always one scope.
+        The stored scope is authoritative; it is never widened by a source that
+        would otherwise collapse several owners into ``head(owners)``.
+        """
         ids = list(dict.fromkeys(entity_ids))
         if not ids:
             return
-        cypher = """
-        UNWIND $entity_ids AS entity_id
-        MATCH (e:Entity {id: entity_id})
+        read_cypher = """
+        MATCH (e:Entity {id: $entity_id})
         OPTIONAL MATCH (d:Document)-[:MENTIONS]->(e)
-        WITH e,
-             [x IN collect(DISTINCT coalesce(d.doc_id, '')) WHERE x <> ''] AS doc_ids,
-             [x IN collect(DISTINCT coalesce(d.owner_user_id, '')) WHERE x <> ''] AS owners,
-             [x IN collect(DISTINCT coalesce(d.shared_scope, '')) WHERE x <> ''] AS shared,
-             collect(coalesce(d.is_public, false)) AS publics,
-             [x IN collect(DISTINCT coalesce(d.source_kind, 'document')) WHERE x <> ''] AS source_kinds
-        SET e.doc_ids = doc_ids,
-            e.owner_user_id = CASE WHEN size(owners) > 0 THEN head(owners) ELSE '' END,
-            e.shared_scope = CASE WHEN size(shared) > 0 THEN head(shared) ELSE '' END,
-            e.is_public = size(owners) = 0 AND size(shared) = 0 AND all(pub IN publics WHERE pub),
-            e.source_kinds = source_kinds,
-            e.source_kind = CASE WHEN 'web' IN source_kinds THEN 'web'
-                                 ELSE coalesce(head(source_kinds), 'document') END
-        RETURN e.id AS id
+        RETURN e.acl_scope AS acl_scope,
+               [x IN collect(DISTINCT coalesce(d.doc_id, '')) WHERE x <> ''] AS doc_ids,
+               collect({
+                   owner_user_id: coalesce(d.owner_user_id, ''),
+                   shared_scope: coalesce(d.shared_scope, ''),
+                   is_public: coalesce(d.is_public, false)
+               }) AS sources,
+               [x IN collect(DISTINCT coalesce(d.source_kind, 'document')) WHERE x <> ''] AS source_kinds
+        """
+        write_cypher = """
+        MATCH (e:Entity {id: $entity_id})
+        SET e.doc_ids = $doc_ids,
+            e.owner_user_id = $owner,
+            e.shared_scope = $shared,
+            e.owner_user_ids = $owners,
+            e.shared_scopes = $shareds,
+            e.scope_key = $scope_key,
+            e.is_public = $is_public,
+            e.source_kinds = $source_kinds,
+            e.source_kind = $source_kind
         """
         async with self.driver.session(database=self.database) as session:
-            result = await session.run(cypher, entity_ids=ids)
-            await result.consume()
+            for entity_id in ids:
+                row = await (
+                    await session.run(read_cypher, entity_id=entity_id)
+                ).single()
+                if not row:
+                    continue
+
+                raw_scope = row.get("acl_scope")
+                if isinstance(raw_scope, str):
+                    try:
+                        scope = ACLScope.from_payload(json.loads(raw_scope))
+                    except (TypeError, ValueError):
+                        scope = None
+                elif isinstance(raw_scope, dict):
+                    scope = ACLScope.from_payload(raw_scope)
+                else:
+                    scope = None
+                scope = scope or ACLScope.public()
+
+                source_scopes: list[ACLScope] = []
+                for source in row.get("sources", []):
+                    parsed = ACLScope.from_payload(
+                        {
+                            "owner_user_id": source.get("owner_user_id") or None,
+                            "shared_scope": source.get("shared_scope") or None,
+                            "is_public": source.get("is_public") is True,
+                        }
+                    )
+                    if parsed is not None:
+                        source_scopes.append(parsed)
+                # Only adopt source-derived grants if every source agrees with
+                # the stored scope. Otherwise the split migration has not run,
+                # and widening here would leak one scope's owners into another.
+                if source_scopes and all(
+                    candidate.scope_key() == scope.scope_key() for candidate in source_scopes
+                ):
+                    owners: set[str] = set()
+                    shared: set[str] = set()
+                    for candidate in source_scopes:
+                        owners.update(candidate.owner_user_ids)
+                        shared.update(candidate.shared_scopes)
+                    scope = ACLScope(
+                        owner_user_ids=frozenset(owners),
+                        shared_scopes=frozenset(shared),
+                    )
+
+                source_kinds = list(row.get("source_kinds") or [])
+                await session.run(
+                    write_cypher,
+                    entity_id=entity_id,
+                    doc_ids=list(row.get("doc_ids") or []),
+                    owner=scope.owner_user_id or "",
+                    shared=scope.shared_scope or "",
+                    owners=scope.sorted_owner_ids(),
+                    shareds=scope.sorted_shared_scopes(),
+                    scope_key=scope.scope_key(),
+                    is_public=not scope.owner_user_ids and not scope.shared_scopes,
+                    source_kinds=source_kinds,
+                    source_kind="web" if "web" in source_kinds else (source_kinds[0] if source_kinds else "document"),
+                )
 
     async def merge_chat_mention(
         self,
