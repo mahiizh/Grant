@@ -543,6 +543,81 @@ class DocumentRepository:
         return doc_record
 
     @classmethod
+    async def update_document_acl(
+        cls,
+        session: AsyncSession,
+        doc_id: str,
+        *,
+        owner_user_id: str | None,
+        shared_scope: str | None,
+    ) -> DocumentRecord | None:
+        """Change a document's audience and atomically stage downstream ACL syncs.
+
+        Chunks carry their own ACL columns and Qdrant payloads, so every chunk
+        must be updated and re-staged; the document event refreshes Neo4j node,
+        entity, and edge ACL properties. A final cache event invalidates answers
+        produced under the previous audience.
+        """
+        stmt = (
+            select(DocumentRecord)
+            .options(selectinload(DocumentRecord.chunks))
+            .where(DocumentRecord.doc_id == doc_id)
+        )
+        record = (await session.execute(stmt)).scalar_one_or_none()
+        if record is None:
+            return None
+
+        changed = (
+            record.owner_user_id != owner_user_id
+            or record.shared_scope != shared_scope
+        )
+        record.owner_user_id = owner_user_id
+        record.shared_scope = shared_scope
+        doc_meta = dict(record.metadata_json or {})
+        doc_meta["acl_scope"] = cls._acl_scope_payload(owner_user_id, shared_scope)
+        record.metadata_json = doc_meta
+        for chunk in record.chunks:
+            chunk.owner_user_id = owner_user_id
+            chunk.shared_scope = shared_scope
+            chunk_meta = dict(chunk.metadata_json or {})
+            chunk_meta["acl_scope"] = cls._acl_scope_payload(owner_user_id, shared_scope)
+            chunk.metadata_json = chunk_meta
+        await session.flush()
+
+        if not changed:
+            return record
+
+        domain = cls._record_to_domain_doc(record)
+        OutboxService.stage_event(
+            session=session,
+            event_type=OutboxEventType.DOCUMENT_INGESTED,
+            aggregate_type="document",
+            aggregate_id=doc_id,
+            payload=cls._document_event_payload(domain, chunk_count=len(domain.chunks)),
+        )
+        for chunk in domain.chunks:
+            OutboxService.stage_event(
+                session=session,
+                event_type=OutboxEventType.CHUNK_UPSERTED,
+                aggregate_type="chunk",
+                aggregate_id=chunk.chunk_id,
+                payload=cls._chunk_event_payload(chunk, domain),
+            )
+        OutboxService.stage_event(
+            session=session,
+            event_type=OutboxEventType.CACHE_INVALIDATED,
+            aggregate_type="cache",
+            aggregate_id=doc_id,
+            payload={
+                "doc_id": doc_id,
+                "reason": "document_acl_changed",
+                "owner_user_id": owner_user_id,
+                "shared_scope": shared_scope,
+            },
+        )
+        return record
+
+    @classmethod
     async def get_document(
         cls,
         session: AsyncSession,

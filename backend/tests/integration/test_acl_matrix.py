@@ -489,7 +489,6 @@ async def test_mixed_scope_answer_must_be_owner_only(
 
 @pytest.mark.integration
 @pytest.mark.asyncio
-@pytest.mark.xfail(strict=True, reason="audit #3")
 async def test_document_unshare_revokes_qdrant_and_neo4j_visibility(
     acl_matrix: Any, acl_positive_controls: dict[str, Any]
 ) -> None:

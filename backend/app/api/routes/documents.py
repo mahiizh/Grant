@@ -11,9 +11,11 @@ from app.api.schemas.documents import (
     DocumentImpactResponse,
     DocumentRecord,
     DocumentsResponse,
+    DocumentACLResponse,
     DocumentStatusResponse,
     DocumentUploadResponse,
     StoreDeleteResult,
+    UpdateDocumentACLRequest,
 )
 from app.cache.invalidation import CacheInvalidator
 from app.core.auth import AuthenticatedUser, get_current_user
@@ -116,6 +118,94 @@ async def upload_document(
         title=parsed.title,
         status="queued",
         message="Upload accepted; background worker will parse, extract, and index it.",
+    )
+
+
+@router.patch("/{document_id}/acl", response_model=DocumentACLResponse)
+async def update_document_acl(
+    document_id: str,
+    req: UpdateDocumentACLRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+) -> DocumentACLResponse:
+    """Change a document audience and propagate the new ACL to every store."""
+    async with get_session() as session:
+        stmt = (
+            select(DBDocumentRecord)
+            .options(selectinload(DBDocumentRecord.chunks))
+            .where(DBDocumentRecord.doc_id == document_id)
+        )
+        doc = (await session.execute(stmt)).scalar_one_or_none()
+        if doc is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Document '{document_id}' not found.",
+            )
+        doc_meta = dict(doc.metadata_json or {})
+        acl_manager = doc_meta.get("acl_manager_user_id")
+        if not current_user.is_admin and current_user.user_id not in {
+            getattr(doc, "owner_user_id", None),
+            acl_manager,
+        }:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Document '{document_id}' not found.",
+            )
+
+        owner_user_id = (
+            req.owner_user_id
+            if "owner_user_id" in req.model_fields_set
+            else getattr(doc, "owner_user_id", None)
+        )
+        shared_scope = (
+            req.shared_scope
+            if "shared_scope" in req.model_fields_set
+            else getattr(doc, "shared_scope", None)
+        )
+        if (
+            owner_user_id
+            and owner_user_id != current_user.user_id
+            and not current_user.is_admin
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only an admin can assign a document to another owner.",
+            )
+
+        # Keep management rights with the actor even when ownership is released
+        # to a shared scope, so a later unshare cannot lock the original owner out.
+        doc_meta["acl_manager_user_id"] = owner_user_id or current_user.user_id
+        doc.metadata_json = doc_meta
+        updated = await DocumentRepository.update_document_acl(
+            session=session,
+            doc_id=document_id,
+            owner_user_id=owner_user_id,
+            shared_scope=shared_scope,
+        )
+        assert updated is not None
+        new_owner = getattr(updated, "owner_user_id", None)
+        new_shared = getattr(updated, "shared_scope", None)
+
+    qdrant = QdrantIndexer()
+    neo4j = Neo4jIndexer()
+    invalidator = CacheInvalidator()
+    entity_index = EntityVectorIndex()
+    try:
+        worker = OutboxWorker(
+            qdrant_indexer=qdrant,
+            neo4j_indexer=neo4j,
+            cache_invalidator=invalidator,
+            entity_indexer=entity_index,
+        )
+        await worker.drain()
+    finally:
+        await qdrant.close()
+        await neo4j.close()
+        await entity_index.close()
+
+    return DocumentACLResponse(
+        document_id=document_id,
+        owner_user_id=new_owner,
+        shared_scope=new_shared,
     )
 
 

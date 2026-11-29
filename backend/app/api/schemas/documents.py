@@ -24,6 +24,20 @@ class DocumentsResponse(BaseModel):
     total: int
 
 
+class UpdateDocumentACLRequest(BaseModel):
+    """Owner/shared grants for a document. Omitted fields keep their current value."""
+
+    owner_user_id: str | None = None
+    shared_scope: str | None = None
+
+
+class DocumentACLResponse(BaseModel):
+    document_id: str
+    owner_user_id: str | None = None
+    shared_scope: str | None = None
+    propagated: bool = True
+
+
 class DocumentUploadResponse(BaseModel):
     document_id: str
     job_id: str
