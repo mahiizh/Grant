@@ -75,6 +75,40 @@ def _with_min_cooccurrence(
     )
 
 
+def _visible_degree_expression(
+    filter_criteria: Any,
+    params: dict[str, Any],
+    alias: str,
+    *,
+    source_kind: str | None,
+    min_cooccurrence: int,
+) -> str:
+    """Build an ACL-filtered degree count for one node alias.
+
+    Degree is graph metadata, so it must apply the same node, edge, and SAME_AS
+    predicates as the returned links. Otherwise a denied edge still discloses
+    structure through the count.
+    """
+    neighbor_pred, neighbor_params = filter_criteria.to_cypher_predicate("m")
+    neighbor_pred = _with_source_kind(neighbor_pred, neighbor_params, "m", source_kind)
+    rel_pred, rel_params = filter_criteria.to_cypher_predicate("r")
+    rel_pred = _with_min_cooccurrence(rel_pred, rel_params, min_cooccurrence)
+    same_as_pred, same_as_params = same_as_traversal_clause(
+        filter_criteria,
+        source_alias=alias,
+        target_alias="m",
+        rel_alias="r",
+    )
+    params.update(neighbor_params)
+    params.update(rel_params)
+    params.update(same_as_params)
+    return (
+        f"count {{ ({alias})-[r]-(m) "
+        f"WHERE (m:Document OR m:Entity OR m:Query) "
+        f"AND {neighbor_pred} AND {rel_pred} AND {same_as_pred} }}"
+    )
+
+
 def _node_from_row(row: dict[str, Any]) -> GraphNode:
     node_id = str(row.get("id") or "")
     return GraphNode(
@@ -129,6 +163,27 @@ async def get_graph(
     link_params.update(link_rel_params)
     link_params.update(same_as_params)
     link_rel_pred = _with_min_cooccurrence(link_rel_pred, link_params, min_cooccurrence)
+    degree_expr = _visible_degree_expression(
+        filter_criteria,
+        params,
+        "n",
+        source_kind=source_kind,
+        min_cooccurrence=min_cooccurrence,
+    )
+    source_degree_expr = _visible_degree_expression(
+        filter_criteria,
+        params,
+        "a",
+        source_kind=source_kind,
+        min_cooccurrence=min_cooccurrence,
+    )
+    target_degree_expr = _visible_degree_expression(
+        filter_criteria,
+        params,
+        "b",
+        source_kind=source_kind,
+        min_cooccurrence=min_cooccurrence,
+    )
 
     driver = _get_driver()
     nodes: list[GraphNode] = []
@@ -171,7 +226,7 @@ async def get_graph(
                    n.ingested_at AS ingested_at,
                    n.source_kind AS source_kind,
                    coalesce(n.source_kinds, []) AS source_kinds,
-                   count {{ (n)--() }} AS degree
+                   {degree_expr} AS degree
             ORDER BY degree DESC, id ASC
             LIMIT $limit
             """
@@ -198,8 +253,8 @@ async def get_graph(
                  type(r) AS label,
                  coalesce(r.count, 0) AS count,
                  r.ingested_at AS ingested_at,
-                 count {{ (a)--() }} AS source_degree,
-                 count {{ (b)--() }} AS target_degree
+                 {source_degree_expr} AS source_degree,
+                 {target_degree_expr} AS target_degree
             ORDER BY (source_degree + target_degree) DESC,
                      count DESC,
                      source ASC,
@@ -253,6 +308,20 @@ async def get_node_neighbors(
     rel_pred = _with_min_cooccurrence(rel_pred, params, min_cooccurrence)
     same_as_pred, same_as_params = same_as_traversal_clause(filter_criteria)
     params.update(same_as_params)
+    degree_expr = _visible_degree_expression(
+        filter_criteria,
+        params,
+        "n",
+        source_kind=source_kind,
+        min_cooccurrence=min_cooccurrence,
+    )
+    neighbor_degree_expr = _visible_degree_expression(
+        filter_criteria,
+        params,
+        "b",
+        source_kind=source_kind,
+        min_cooccurrence=min_cooccurrence,
+    )
 
     driver = _get_driver()
     nodes: list[GraphNode] = []
@@ -275,7 +344,7 @@ async def get_node_neighbors(
                    n.ingested_at AS ingested_at,
                    n.source_kind AS source_kind,
                    coalesce(n.source_kinds, []) AS source_kinds,
-                   count {{ (n)--() }} AS degree
+                   {degree_expr} AS degree
             LIMIT 1
             """
             center = await (await session.run(center_cypher, id=node_id, **params)).single()
@@ -301,7 +370,7 @@ async def get_node_neighbors(
                    b.ingested_at AS ingested_at,
                    b.source_kind AS source_kind,
                    coalesce(b.source_kinds, []) AS source_kinds,
-                   count {{ (b)--() }} AS degree,
+                   {neighbor_degree_expr} AS degree,
                    coalesce(startNode(r).id, startNode(r).doc_id) AS source,
                    coalesce(endNode(r).id, endNode(r).doc_id) AS target,
                    type(r) AS label,
@@ -448,6 +517,12 @@ async def get_graph_path(
     start_pred = _with_source_kind(start_pred, params, "a", source_kind)
     target_pred = _with_source_kind(target_pred, params, "b", source_kind)
     node_pred = _with_source_kind(node_pred, params, "n", source_kind)
+    same_as_pred, same_as_params = same_as_traversal_clause(
+        filter_criteria,
+        source_alias="startNode(r)",
+        target_alias="endNode(r)",
+    )
+    params.update(same_as_params)
 
     driver = _get_driver()
     try:
@@ -460,7 +535,7 @@ async def get_graph_path(
               AND {target_pred}
             MATCH path = (a)-[*..5]-(b)
             WHERE ALL(n IN nodes(path) WHERE 'Entity' IN labels(n) AND {node_pred})
-              AND ALL(r IN relationships(path) WHERE {rel_pred})
+              AND ALL(r IN relationships(path) WHERE {rel_pred} AND {same_as_pred})
             RETURN [n IN nodes(path) | n.name] AS node_names,
                    [r IN relationships(path) | {{source: startNode(r).id, target: endNode(r).id, label: type(r)}}] AS rels
             ORDER BY length(path)

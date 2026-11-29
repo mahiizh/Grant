@@ -360,7 +360,7 @@ async def _add_private_edge_between_public_entities() -> None:
         await neo.close()
 
 
-async def _visible_degree(node_name: str) -> int:
+async def _visible_degree(entity_id: str) -> int:
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         resp = await client.get(
             "/api/v1/graph",
@@ -368,8 +368,8 @@ async def _visible_degree(node_name: str) -> int:
             headers={"X-Dev-User": "bob"},
         )
     assert resp.status_code == 200
-    nodes = [n for n in resp.json()["nodes"] if n.get("name") == node_name]
-    assert len(nodes) == 1, f"expected exactly one visible node {node_name!r}"
+    nodes = [n for n in resp.json()["nodes"] if n.get("id") == entity_id]
+    assert len(nodes) == 1, f"expected exactly one visible node {entity_id!r}"
     return int(nodes[0]["degree"])
 
 
@@ -378,7 +378,6 @@ async def _visible_degree(node_name: str) -> int:
 
 @pytest.mark.integration
 @pytest.mark.asyncio
-@pytest.mark.xfail(strict=True, reason="audit #1")
 async def test_private_relationship_must_not_expand_public_path_evidence(
     acl_matrix: Any, acl_positive_controls: dict[str, Any]
 ) -> None:
@@ -403,7 +402,6 @@ async def test_private_relationship_must_not_expand_public_path_evidence(
 
 @pytest.mark.integration
 @pytest.mark.asyncio
-@pytest.mark.xfail(strict=True, reason="audit #1")
 async def test_private_relationship_must_not_inflate_visible_degree(
     acl_matrix: Any, acl_positive_controls: dict[str, Any]
 ) -> None:
@@ -414,10 +412,13 @@ async def test_private_relationship_must_not_inflate_visible_degree(
     """
     _assert_positive_controls(acl_positive_controls)
     await _delete_private_test_edge()
-    before = await _visible_degree(PG_ENTITY_SURFACE)
+    pg_ids = await _entity_ids_for(PUBLIC_PG_DOC_ID, PG_ENTITY_SURFACE)
+    assert len(pg_ids) == 1
+    pg_id = next(iter(pg_ids))
+    before = await _visible_degree(pg_id)
     await _add_private_edge_between_public_entities()
     try:
-        after = await _visible_degree(PG_ENTITY_SURFACE)
+        after = await _visible_degree(pg_id)
     finally:
         await _delete_private_test_edge()
     assert after == before, "ACL leak: /graph degree counted an edge Bob cannot traverse"

@@ -76,6 +76,12 @@ class GraphRetriever:
         rel_pred, _ = criteria.to_cypher_predicate("r")
         start_pred, _ = criteria.to_cypher_predicate("a")
         target_pred, _ = criteria.to_cypher_predicate("b")
+        same_as_pred, same_as_params = same_as_traversal_clause(
+            criteria,
+            source_alias="startNode(r)",
+            target_alias="endNode(r)",
+        )
+        params.update(same_as_params)
 
         cypher = f"""
         MATCH (a:Entity), (b:Entity)
@@ -85,7 +91,7 @@ class GraphRetriever:
           AND {target_pred}
         MATCH path = (a)-[*..{max_depth}]-(b)
         WHERE ALL(n IN nodes(path) WHERE 'Entity' IN labels(n) AND {node_pred})
-          AND ALL(r IN relationships(path) WHERE {rel_pred})
+          AND ALL(r IN relationships(path) WHERE {rel_pred} AND {same_as_pred})
         RETURN [n IN nodes(path) | n.name] AS node_names,
                [r IN relationships(path) | type(r)] AS rel_types
         ORDER BY length(path)
@@ -135,7 +141,9 @@ class GraphRetriever:
         criteria = self._criteria(filter_criteria)
         entity_pred, params = criteria.to_cypher_predicate("e")
         neighbour_pred, neighbour_params = criteria.to_cypher_predicate("n")
+        rel_pred, rel_params = criteria.to_cypher_predicate("r")
         params.update(neighbour_params)
+        params.update(rel_params)
         params.update({"tokens": tokens, "limit": max(top_k * 4, 20)})
 
         entity_ids: list[str] = []
@@ -162,6 +170,7 @@ class GraphRetriever:
                     WHERE e.id IN $seed_ids
                       AND type(r) IN ['CO_OCCURS', 'VERSION_OF']
                       AND {neighbour_pred}
+                      AND {rel_pred}
                     RETURN DISTINCT n.id AS entity_id
                     LIMIT $limit
                     """,
