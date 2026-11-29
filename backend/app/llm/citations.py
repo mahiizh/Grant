@@ -16,9 +16,10 @@ class CitationCheckResult:
 
 
 _BRACKETED_CITATION = re.compile(r"\[([^\]]+)\]")
-_CITATION_TOKEN = re.compile(
-    r"(?:chk_[a-zA-Z0-9_\-]+|chunk_[a-zA-Z0-9_\-]+|web_[a-zA-Z0-9_\-]+|https?://[^\s,]+)"
-)
+# Evidence IDs can contain URL-derived text (for example web chunk IDs). Match
+# any bracket token and validate it against retrieved evidence below instead of
+# rejecting valid citations with an overly narrow ID pattern.
+_CITATION_TOKEN = re.compile(r"[^\]\s,]+")
 
 
 def extract_citations(text: str) -> list[str]:
