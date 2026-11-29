@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import uuid
 from itertools import combinations
 from typing import Any
 
@@ -34,6 +35,7 @@ class OutboxWorker:
         self.neo4j = neo4j_indexer or Neo4jIndexer()
         self.cache_invalidator = cache_invalidator or CacheInvalidator()
         self.entity_indexer = entity_indexer or EntityVectorIndex()
+        self.worker_id = f"outbox-{uuid.uuid4().hex[:8]}"
 
     async def process_event(
         self,
@@ -283,7 +285,9 @@ class OutboxWorker:
         batch_size: int = 50,
     ) -> int:
         """Fetch and execute pending outbox events in chronological order."""
-        events = await OutboxService.fetch_pending_events(session=session, limit=batch_size)
+        events = await OutboxService.claim_pending_events(
+            session=session, limit=batch_size, worker_id=self.worker_id
+        )
         processed_count = 0
 
         for event in events:
