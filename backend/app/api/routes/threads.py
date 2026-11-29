@@ -38,14 +38,105 @@ from app.db.postgres import get_db_session, get_session
 from app.ingestion.extraction import EntityRelationExtractor
 from app.observability.tracer import export_spans_to_db
 from app.orchestration.answer_metadata import build_answer_metadata
+from app.orchestration.answer_scope import derive_answer_scope
 from app.orchestration.budget import AskBudgetExceededError, run_with_ask_budget
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/threads", tags=["threads"])
 
+REDACTED_ANSWER = "This answer used sources you don't have access to."
 
-def _to_message_item(record: MessageRecord) -> MessageItem:
+
+def _thread_answer_metadata(
+    state: dict[str, Any],
+    *,
+    thread_scope: ACLScope,
+    owner_user_id: str | None,
+) -> dict[str, Any]:
+    """Persist the evidence-derived answer audience with thread metadata."""
+    metadata = build_answer_metadata(state)
+    answer_scope = derive_answer_scope(
+        thread_scope=thread_scope,
+        evidence=list(state.get("evidence") or []),
+        owner_user_id=owner_user_id,
+    )
+    metadata["answer_scope"] = answer_scope.model_dump(mode="json")
+    return metadata
+
+
+def _message_answer_scope(record: MessageRecord) -> ACLScope | None:
+    """Read the answer audience from a stored message, if available."""
+    metadata = dict(getattr(record, "answer_metadata", None) or {})
+    payload = metadata.get("answer_scope", metadata.get("acl_scope"))
+    if not isinstance(payload, dict):
+        return None
+    return ACLScope.from_payload(payload)
+
+
+def _should_redact_message(
+    record: MessageRecord,
+    viewer: AuthenticatedUser,
+    thread_scope: ACLScope,
+) -> bool:
+    """Return whether this viewer is outside the answer's ACL boundary."""
+    if record.role != "assistant":
+        return False
+    scope = _message_answer_scope(record)
+    if scope is None:
+        # Legacy answers have no recorded audience: only the thread owner and
+        # admins may see them. Sharing must not widen an unknown boundary.
+        return not (viewer.is_admin or viewer.user_id in thread_scope.owner_user_ids)
+    return not scope.permits(
+        owner_user_id=viewer.user_id,
+        shared_scopes=frozenset(viewer.shared_scopes),
+        is_admin=viewer.is_admin,
+    )
+
+
+def _redact_message_item(item: MessageItem) -> MessageItem:
+    """Replace every answer-bearing field with the exact UX placeholder."""
+    item.content = REDACTED_ANSWER
+    item.citations = []
+    item.raw_query = None
+    item.rewritten_query = None
+    item.route = None
+    item.cache_status = None
+    item.subgraph_nodes = []
+    item.feedback_note = None
+    item.web_sources = []
+    item.source_kind = "docs"
+    item.source = "docs"
+    item.answer_path = []
+    item.top_score = 0.0
+    item.stage_timings_ms = {}
+    item.pipeline_stages = [
+        stage.model_copy(update={"detail": None}) for stage in item.pipeline_stages
+    ]
+    item.generations = [
+        generation.model_copy(
+            update={
+                "content": REDACTED_ANSWER,
+                "rewritten_query": None,
+                "route": None,
+                "cache_status": None,
+                "citations": [],
+                "web_sources": [],
+                "answer_path": [],
+                "top_score": 0.0,
+                "stage_timings_ms": {},
+            }
+        )
+        for generation in item.generations
+    ]
+    return item
+
+
+def _to_message_item(
+    record: MessageRecord,
+    viewer: AuthenticatedUser | None = None,
+    thread_scope: ACLScope | None = None,
+) -> MessageItem:
     metadata = dict(getattr(record, "answer_metadata", None) or {})
     citations = [
         CitationItem(
@@ -107,7 +198,7 @@ def _to_message_item(record: MessageRecord) -> MessageItem:
         for i, g in enumerate(record.generations or [])
     ]
 
-    return MessageItem(
+    item = MessageItem(
         message_id=record.message_id,
         thread_id=record.thread_id,
         role=record.role,
@@ -136,6 +227,16 @@ def _to_message_item(record: MessageRecord) -> MessageItem:
         answer_id=record.answer_id,
         created_at=record.created_at,
     )
+    if viewer is not None and _should_redact_message(
+        record, viewer, thread_scope or _thread_acl_scope_from_record(record)
+    ):
+        return _redact_message_item(item)
+    return item
+
+
+def _thread_acl_scope_from_record(record: MessageRecord) -> ACLScope:
+    """Fallback boundary when a standalone message is serialized."""
+    return ACLScope(owner_user_id=record.owner_user_id)
 
 
 def _thread_acl_scope(thread: ThreadRecord) -> ACLScope:
@@ -157,8 +258,9 @@ def _ensure_thread_access(thread: ThreadRecord, current_user: AuthenticatedUser)
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Thread not found")
 
 
-def _to_thread_detail(thread: ThreadRecord) -> ThreadDetail:
-    messages = [_to_message_item(m) for m in (thread.messages or [])]
+def _to_thread_detail(thread: ThreadRecord, viewer: AuthenticatedUser) -> ThreadDetail:
+    scope = _thread_acl_scope(thread)
+    messages = [_to_message_item(m, viewer, scope) for m in (thread.messages or [])]
     return ThreadDetail(
         thread_id=thread.thread_id,
         title=thread.title,
@@ -271,7 +373,7 @@ async def create_thread(
     session.add(thread)
     await session.flush()
     set_committed_value(thread, "messages", [])
-    return _to_thread_detail(thread)
+    return _to_thread_detail(thread, current_user)
 
 
 @router.get("", response_model=list[ThreadSummary])
@@ -299,7 +401,14 @@ async def list_threads(
     summaries = []
     for th in threads:
         msg_count = len(th.messages)
-        preview = th.messages[-1].content[:80] if msg_count > 0 else None
+        preview = None
+        if msg_count > 0:
+            last = th.messages[-1]
+            scope = _thread_acl_scope(th)
+            if _should_redact_message(last, current_user, scope):
+                preview = REDACTED_ANSWER
+            else:
+                preview = last.content[:80]
         summaries.append(
             ThreadSummary(
                 thread_id=th.thread_id,
@@ -331,7 +440,7 @@ async def get_thread(
     if not thread:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Thread '{thread_id}' not found")
     _ensure_thread_access(thread, current_user)
-    return _to_thread_detail(thread)
+    return _to_thread_detail(thread, current_user)
 
 
 @router.patch("/{thread_id}", response_model=ThreadDetail)
@@ -361,7 +470,7 @@ async def update_thread(
     thread.updated_at = datetime.now(UTC)
 
     await session.flush()
-    return _to_thread_detail(thread)
+    return _to_thread_detail(thread, current_user)
 
 
 @router.delete("/{thread_id}")
@@ -551,7 +660,9 @@ async def send_message(
             web_sources = list(state.get("web_sources", []) or [])
             query_id = state.get("query_id")
             answer_id = state.get("answer_id")
-            metadata = build_answer_metadata(state)
+            metadata = _thread_answer_metadata(
+                state, thread_scope=scope, owner_user_id=current_user.user_id
+            )
 
             citations = [
                 {
@@ -713,7 +824,9 @@ async def send_message(
     web_sources = list(state.get("web_sources", []) or [])
     query_id = state.get("query_id")
     answer_id = state.get("answer_id")
-    metadata = build_answer_metadata(state)
+    metadata = _thread_answer_metadata(
+        state, thread_scope=scope, owner_user_id=current_user.user_id
+    )
 
     citations = [
         {
@@ -814,7 +927,7 @@ async def send_message(
         with contextlib.suppress(Exception):
             await export_spans_to_db(trace_id=trace_id, spans=spans, query=req.content, route=route)
 
-    return _to_message_item(asst_record)
+    return _to_message_item(asst_record, current_user, scope)
 
 
 @router.post("/{thread_id}/messages/{msg_id}/feedback", response_model=MessageItem)
@@ -843,7 +956,7 @@ async def record_feedback(
     record.feedback_note = req.note
     await session.flush()
     await session.refresh(record)
-    return _to_message_item(record)
+    return _to_message_item(record, current_user)
 
 
 @router.post("/{thread_id}/messages/{msg_id}/golden")
@@ -1045,7 +1158,9 @@ async def regenerate_message(
     web_sources = list(state.get("web_sources", []) or [])
     query_id = state.get("query_id")
     answer_id = state.get("answer_id")
-    metadata = build_answer_metadata(state)
+    metadata = _thread_answer_metadata(
+        state, thread_scope=scope, owner_user_id=current_user.user_id
+    )
 
     citations = [
         {
@@ -1079,4 +1194,4 @@ async def regenerate_message(
 
     await session.flush()
     await session.refresh(asst_msg)
-    return _to_message_item(asst_msg)
+    return _to_message_item(asst_msg, current_user, scope)

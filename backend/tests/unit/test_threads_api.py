@@ -3,13 +3,20 @@ from pathlib import Path
 
 import pytest
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.api.routes import query as query_route
-from app.db.models import Base
+from app.core.acl import ACLScope
+from app.core.config import get_settings
+from app.db.models import Base, MessageRecord, ThreadRecord
 from app.db.postgres import get_db_session
 from app.main import app
 from tests.fakes.hermetic import build_hermetic_orchestrator, load_corpus_chunks
+
+OWNER_B = "usr_bob_02"
+SHARED_SCOPE = "shared-operations"
+REDACTED_ANSWER = "This answer used sources you don't have access to."
 
 
 @pytest.fixture
@@ -167,3 +174,111 @@ async def test_threads_crud_and_messages(client: AsyncClient) -> None:
     # Confirm 404 after delete
     res = await client.get(f"/api/v1/threads/{thread_id}")
     assert res.status_code == 404
+
+
+@pytest.mark.anyio
+async def test_shared_member_sees_exact_redacted_answer_placeholder(
+    client: AsyncClient, test_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An owner-only answer in a shared thread is redacted for other members."""
+    monkeypatch.setitem(
+        get_settings().DEV_USERS,
+        "carol",
+        {
+            "user_id": "usr_carol_06",
+            "name": "Carol Shared Member",
+            "shared_scopes": [SHARED_SCOPE],
+        },
+    )
+    response = await client.post(
+        "/api/v1/threads",
+        headers={"X-Dev-User": "bob"},
+        json={"title": "Shared investigation", "shared_scope": SHARED_SCOPE},
+    )
+    assert response.status_code == 201
+    thread_id = response.json()["thread_id"]
+
+    private_answer = "CoreBanking ledger balance is 42."
+    test_session.add(
+        MessageRecord(
+            message_id="msg-shared-secret",
+            thread_id=thread_id,
+            owner_user_id=OWNER_B,
+            role="assistant",
+            content=private_answer,
+            raw_query="What is the balance?",
+            rewritten_query="What is the CoreBanking balance?",
+            citations=[
+                {
+                    "chunk_id": "chunk-private",
+                    "doc_id": "doc-private-alice",
+                    "text": private_answer,
+                    "score": 1.0,
+                    "retrieval_method": "vector",
+                }
+            ],
+            generations=[
+                {
+                    "generation_id": "gen-private",
+                    "content": private_answer,
+                    "citations": [
+                        {
+                            "chunk_id": "chunk-private",
+                            "doc_id": "doc-private-alice",
+                            "text": private_answer,
+                            "score": 1.0,
+                            "retrieval_method": "vector",
+                        }
+                    ],
+                    "web_sources": [{"title": "CoreBanking note", "url": "https://example.test"}],
+                }
+            ],
+            web_sources=[{"title": "CoreBanking note", "url": "https://example.test"}],
+            subgraph_nodes=["CoreBanking", "doc-private-alice"],
+            answer_metadata={
+                "answer_scope": ACLScope.owner(OWNER_B).model_dump(mode="json"),
+                "source": "docs",
+                "answer_path": ["docs"],
+                "top_score": 1.0,
+                "stage_timings_ms": {},
+            },
+        )
+    )
+    await test_session.commit()
+    test_session.expire_all()
+
+    # Positive control: the owner still sees the complete answer.
+    owner_response = await client.get(
+        f"/api/v1/threads/{thread_id}", headers={"X-Dev-User": "bob"}
+    )
+    assert owner_response.status_code == 200
+    owner_message = next(
+        m
+        for m in owner_response.json()["messages"]
+        if m["message_id"] == "msg-shared-secret"
+    )
+    assert owner_message["content"] == private_answer
+    assert owner_message["citations"][0]["text"] == private_answer
+
+    shared_response = await client.get(
+        f"/api/v1/threads/{thread_id}", headers={"X-Dev-User": "carol"}
+    )
+    assert shared_response.status_code == 200
+    shared_message = next(
+        m
+        for m in shared_response.json()["messages"]
+        if m["message_id"] == "msg-shared-secret"
+    )
+    assert shared_message["content"] == REDACTED_ANSWER
+    assert shared_message["citations"] == []
+    assert shared_message["subgraph_nodes"] == []
+    assert shared_message["web_sources"] == []
+    assert shared_message["answer_path"] == []
+    assert all(generation["content"] == REDACTED_ANSWER for generation in shared_message["generations"])
+    assert all(generation["citations"] == [] for generation in shared_message["generations"])
+    assert all(generation["web_sources"] == [] for generation in shared_message["generations"])
+
+    preview_response = await client.get("/api/v1/threads", headers={"X-Dev-User": "carol"})
+    assert preview_response.status_code == 200
+    preview = next(t for t in preview_response.json() if t["thread_id"] == thread_id)["preview"]
+    assert preview == REDACTED_ANSWER
