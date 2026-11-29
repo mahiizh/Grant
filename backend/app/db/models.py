@@ -147,6 +147,13 @@ class IngestionJobRecord(Base):
     )
     step_index: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    retry_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    max_retries: Mapped[int] = mapped_column(Integer, default=3, nullable=False)
+    available_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    locked_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    locked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     entity_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     relation_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     extraction_engine: Mapped[str] = mapped_column(

@@ -185,4 +185,159 @@ async def test_worker_claims_and_completes_job(
     assert job.document_id == "doc_worker_done"
     assert job.entity_count == 7
     assert job.relation_count == 3
+    assert job.locked_by is None
+    assert job.locked_at is None
     assert calls == {"ingest": 1, "drain": 1}
+
+
+NOW = datetime(2026, 11, 29, 12, tzinfo=UTC)
+
+
+async def _add_job(
+    db: async_sessionmaker[AsyncSession], job_id: str, **fields: Any
+) -> None:
+    defaults: dict[str, Any] = {
+        "document_id": f"doc_{job_id}",
+        "owner_user_id": "usr_alice_01",
+        "file_name": "retry.md",
+        "content": b"# Retry",
+        "status": "queued",
+        "active_step": "queued",
+        "step_index": 0,
+        "extraction_status": "pending",
+        "created_at": NOW - timedelta(minutes=1),
+    }
+    defaults.update(fields)
+    async with db() as session:
+        session.add(IngestionJobRecord(job_id=job_id, **defaults))
+        await session.commit()
+
+
+@pytest.mark.anyio
+async def test_claim_sets_lease_and_blocks_second_worker(job_db: JobDB) -> None:
+    db = await job_db.setup()
+    await _add_job(db, "job-claim-a", available_at=NOW - timedelta(seconds=1))
+
+    claimed = await worker_module.claim_next_job(worker_id="ing-a", now=NOW)
+
+    assert claimed is not None and claimed.job_id == "job-claim-a"
+    assert claimed.status == "processing"
+    assert claimed.locked_by == "ing-a"
+    assert claimed.locked_at == NOW
+    assert claimed.started_at == NOW
+    assert await worker_module.claim_next_job(worker_id="ing-b", now=NOW) is None
+
+
+@pytest.mark.anyio
+async def test_stale_lease_is_reclaimable_and_counts_as_retry(job_db: JobDB) -> None:
+    db = await job_db.setup()
+    await _add_job(
+        db,
+        "job-stale-a",
+        status="processing",
+        locked_by="dead-worker",
+        locked_at=NOW - timedelta(seconds=120),
+    )
+
+    assert (
+        await worker_module.claim_next_job(
+            worker_id="ing-b", now=NOW - timedelta(seconds=100), lease_seconds=60
+        )
+        is None
+    )
+
+    reclaimed = await worker_module.claim_next_job(
+        worker_id="ing-b", now=NOW, lease_seconds=60
+    )
+    assert reclaimed is not None and reclaimed.job_id == "job-stale-a"
+    assert reclaimed.locked_by == "ing-b"
+    assert reclaimed.locked_at == NOW
+    assert reclaimed.retry_count == 1
+
+
+@pytest.mark.anyio
+async def test_failed_job_waits_for_backoff_before_reclaim(job_db: JobDB) -> None:
+    db = await job_db.setup()
+    await _add_job(db, "job-backoff-a", available_at=NOW - timedelta(seconds=1))
+
+    failed = await worker_module.mark_job_failed(
+        "job-backoff-a", "Qdrant timeout", now=NOW
+    )
+    assert failed is not None
+    assert failed.status == "queued"
+    assert failed.retry_count == 1
+    assert failed.available_at == NOW + timedelta(seconds=1)
+
+    assert await worker_module.claim_next_job(worker_id="ing-a", now=NOW) is None
+    due = await worker_module.claim_next_job(
+        worker_id="ing-a", now=NOW + timedelta(seconds=2)
+    )
+    assert due is not None and due.job_id == "job-backoff-a"
+
+
+@pytest.mark.anyio
+async def test_exhausted_job_is_failed_and_can_be_requeued(job_db: JobDB) -> None:
+    db = await job_db.setup()
+    await _add_job(
+        db,
+        "job-dlq-a",
+        max_retries=1,
+        available_at=NOW - timedelta(seconds=1),
+    )
+
+    failed = await worker_module.mark_job_failed(
+        "job-dlq-a", "bad upload", now=NOW
+    )
+    assert failed is not None and failed.status == "failed"
+    assert failed.retry_count == 1
+    assert failed.completed_at == NOW
+    assert await worker_module.claim_next_job(now=NOW + timedelta(hours=1)) is None
+
+    requeued = await worker_module.requeue_failed_job(
+        "job-dlq-a", now=NOW + timedelta(minutes=5)
+    )
+    assert requeued is not None
+    assert requeued.status == "queued"
+    assert requeued.retry_count == 0
+    assert requeued.error is None
+    assert requeued.extraction_status == "pending"
+    assert requeued.available_at == NOW + timedelta(minutes=5)
+    assert requeued.locked_by is None
+
+    claimed = await worker_module.claim_next_job(
+        worker_id="ing-a", now=NOW + timedelta(minutes=5)
+    )
+    assert claimed is not None and claimed.job_id == "job-dlq-a"
+    assert (
+        await worker_module.requeue_failed_job("job-dlq-a") is None
+    )
+
+
+@pytest.mark.anyio
+async def test_process_job_failure_schedules_retry_instead_of_terminal_failure(
+    monkeypatch: pytest.MonkeyPatch,
+    job_db: JobDB,
+) -> None:
+    db = await job_db.setup()
+
+    class FailingPipeline:
+        @classmethod
+        async def ingest_text(cls, **_kwargs: Any) -> IngestionSummary:
+            raise RuntimeError("GLiNER unavailable")
+
+    monkeypatch.setattr(worker_module, "IngestionPipeline", FailingPipeline)
+    await _add_job(db, "job-retry-fail", available_at=NOW - timedelta(seconds=1))
+
+    claimed = await worker_module.claim_next_job(worker_id="ing-a", now=NOW)
+    assert claimed is not None
+    assert await worker_module.process_job(claimed, now=NOW) is False
+
+    async with db() as session:
+        job = await session.get(IngestionJobRecord, "job-retry-fail")
+    assert job is not None
+    assert job.status == "queued"
+    assert job.retry_count == 1
+    assert job.error == "GLiNER unavailable"
+    assert job.available_at is not None
+    assert job.available_at.replace(tzinfo=UTC) == NOW + timedelta(seconds=1)
+    assert job.locked_by is None
