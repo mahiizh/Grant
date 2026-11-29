@@ -56,6 +56,7 @@ def query_hash(query: str) -> str:
 
 def _evidence_to_dict(ev: Evidence) -> dict[str, Any]:
     return {
+        "evidence_id": ev.evidence_id or f"ev_{ev.chunk_id}",
         "chunk_id": ev.chunk_id,
         "doc_id": ev.doc_id,
         "text": ev.text,
@@ -63,6 +64,9 @@ def _evidence_to_dict(ev: Evidence) -> dict[str, Any]:
         "retrieval_method": ev.retrieval_method,
         "path": ev.path,
         "source_uri": ev.provenance.source_uri,
+        "acl_scope": (
+            ev.acl_scope.model_dump(mode="json") if ev.acl_scope is not None else None
+        ),
     }
 
 
@@ -142,9 +146,14 @@ class QueryHistoryService:
                 rewritten_query=rewritten_query or None,
                 query_hash=query_hash(rewritten_query or raw_query),
                 answer_policy=answer_policy,
+                acl_scope=acl_scope.model_dump(mode="json"),
                 created_at=now,
             )
         )
+        citations = [_evidence_to_dict(ev) for ev in evidence]
+        evidence_ids = [
+            str(citation["evidence_id"]) for citation in citations if citation.get("evidence_id")
+        ]
         session.add(
             AnswerRecord(
                 answer_id=answer_id,
@@ -158,7 +167,9 @@ class QueryHistoryService:
                 top_score=float(top_score or 0.0),
                 stage_timings_ms=dict(stage_timings_ms or {}),
                 is_abstention=is_abstention,
-                citations=[_evidence_to_dict(ev) for ev in evidence],
+                citations=citations,
+                evidence_ids=evidence_ids,
+                acl_scope=acl_scope.model_dump(mode="json"),
                 web_sources=list(web_sources),
                 created_at=now,
             )
@@ -170,6 +181,7 @@ class QueryHistoryService:
             text=rewritten_query or raw_query,
             source_id=f"chat:query:{query_id}",
             owner_user_id=owner_user_id,
+            acl_scope=acl_scope,
         )
         # Unverified answers must never contribute extracted facts to the graph.
         answer_entities = (
@@ -180,6 +192,7 @@ class QueryHistoryService:
                 text=answer,
                 source_id=f"chat:answer:{answer_id}",
                 owner_user_id=owner_user_id,
+                acl_scope=acl_scope,
             )
         )
 
@@ -187,6 +200,7 @@ class QueryHistoryService:
             {
                 # Answer citations point at Document nodes, never chunk ids:
                 # CITES targets :Document in the slimmed graph.
+                "evidence_id": ev.evidence_id or f"ev_{ev.chunk_id}",
                 "source_id": ev.doc_id,
                 "source_kind": "web" if ev.retrieval_method == "web" else "document",
                 "url": ev.provenance.source_uri
@@ -217,6 +231,7 @@ class QueryHistoryService:
                 "query_entities": query_entities,
                 "answer_entities": answer_entities,
                 "cites": cites,
+                "evidence_ids": evidence_ids,
                 "web_sources": list(web_sources),
             },
         )
@@ -229,6 +244,7 @@ class QueryHistoryService:
         text: str,
         source_id: str,
         owner_user_id: str | None,
+        acl_scope: ACLScope,
     ) -> list[dict[str, Any]]:
         entities = _extract_entities(text)
         if not entities:
@@ -243,6 +259,7 @@ class QueryHistoryService:
                     name=entity.name,
                     entity_type=entity.entity_type,
                     owner_user_id=owner_user_id,
+                    acl_scope=acl_scope,
                     source_id=source_id,
                 )
                 payload.append(

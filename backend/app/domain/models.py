@@ -96,6 +96,10 @@ class Evidence(BaseModel):
     retrieval_method: RetrievalMethodType
     provenance: Provenance
     path: list[str] | None = None
+    evidence_id: str | None = None
+    # ``None`` means the source did not provide ACL metadata; answer-scope
+    # derivation must treat that as unverifiable and fail closed.
+    acl_scope: ACLScope | None = None
 
 
 AnswerSourceKind = Literal["docs", "web", "unverified"]

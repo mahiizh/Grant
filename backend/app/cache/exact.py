@@ -95,6 +95,10 @@ class ExactCache:
                 method = ev_data.get("retrieval_method", "hybrid")
                 if method not in ("dense", "sparse", "graph", "hybrid", "rerank", "web"):
                     method = "hybrid"
+                raw_scope = ev_data.get("acl_scope")
+                evidence_scope = (
+                    ACLScope.from_payload(raw_scope) if isinstance(raw_scope, dict) else None
+                )
                 evidence_items.append(
                     Evidence(
                         chunk_id=ev_data["chunk_id"],
@@ -103,6 +107,9 @@ class ExactCache:
                         score=ev_data.get("score", 1.0),
                         retrieval_method=method,
                         provenance=prov,
+                        evidence_id=ev_data.get("evidence_id")
+                        or f"ev_{ev_data['chunk_id']}",
+                        acl_scope=evidence_scope,
                     )
                 )
 

@@ -4,6 +4,7 @@ import time
 from collections.abc import Sequence
 from typing import Any
 
+from app.core.acl import ACLScope
 from app.core.config import get_settings
 from app.domain import Evidence, Provenance, SourceTier
 from app.observability.stage_timing import timed_stage
@@ -82,6 +83,13 @@ class HybridRetriever:
             confidence=1.0,
             verified=True,
         )
+        raw_scope = payload.get("acl_scope")
+        evidence_scope: ACLScope | None = None
+        if isinstance(raw_scope, dict):
+            evidence_scope = ACLScope.from_payload(raw_scope)
+        elif payload.get("acl_is_public") is True:
+            evidence_scope = ACLScope.public()
+
         return Evidence(
             chunk_id=chunk_id,
             doc_id=payload.get("doc_id", ""),
@@ -89,6 +97,8 @@ class HybridRetriever:
             score=round(score, 5),
             retrieval_method=method,
             provenance=prov,
+            evidence_id=str(payload.get("evidence_id") or f"ev_{chunk_id}"),
+            acl_scope=evidence_scope,
         )
 
     async def search_dense(

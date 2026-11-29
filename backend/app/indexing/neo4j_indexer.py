@@ -498,6 +498,7 @@ class Neo4jIndexer:
         answer_entities: list[dict[str, Any]],
         cites: list[dict[str, Any]],
         web_sources: list[dict[str, Any]],
+        evidence_ids: list[str] | None = None,
     ) -> None:
         """Create Query/Answer nodes and their evidence and conversation edges."""
         acl = dict(acl_scope or {})
@@ -517,6 +518,9 @@ class Neo4jIndexer:
             q.shared_scope = $acl_shared,
             q.is_public = $acl_public,
             q.acl_scope = $acl_scope,
+            q.scope_key = $acl_scope_key,
+            q.owner_user_ids = $acl_owner_ids,
+            q.shared_scopes = $acl_shared_scopes,
             q.ingested_at = $ingested_at
         MERGE (a:Answer {id: $answer_id})
         SET a.answer_id = $answer_id,
@@ -530,6 +534,10 @@ class Neo4jIndexer:
             a.shared_scope = $acl_shared,
             a.is_public = $acl_public,
             a.acl_scope = $acl_scope,
+            a.scope_key = $acl_scope_key,
+            a.owner_user_ids = $acl_owner_ids,
+            a.shared_scopes = $acl_shared_scopes,
+            a.evidence_ids = $evidence_ids,
             a.ingested_at = $ingested_at
         MERGE (q)-[:ANSWERED_BY]->(a)
         """
@@ -548,6 +556,7 @@ class Neo4jIndexer:
                 acl_scope=acl_json,
                 ingested_at=_ingested_at(ingested_at),
                 web_sources=json.dumps(web_sources or [], default=str),
+                evidence_ids=[str(value) for value in (evidence_ids or [])],
                 **_acl_props(acl),
             )
 
@@ -603,7 +612,8 @@ class Neo4jIndexer:
             MERGE (a)-[r:CITES]->(d)
             SET r.source_kind = $source_kind,
                 r.thread_id = $thread_id,
-                r.owner_user_id = $owner_user_id
+                r.owner_user_id = $owner_user_id,
+                r.evidence_id = $evidence_id
             """
             for cite in cites:
                 source_id = cite.get("source_id")
@@ -616,6 +626,9 @@ class Neo4jIndexer:
                     source_kind=str(cite.get("source_kind", "document")),
                     thread_id=thread,
                     owner_user_id=owner_user_id or "",
+                    evidence_id=str(
+                        cite.get("evidence_id") or f"ev_{str(source_id)}"
+                    ),
                 )
 
             if previous_query_id:

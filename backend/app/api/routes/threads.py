@@ -184,10 +184,8 @@ async def _stage_chat_graph(
     extraction = EntityRelationExtractor.extract_from_text(text)
     if not extraction.entities:
         return
-    chat_acl = {
-        "owner_user_id": owner_user_id,
-        "shared_scope": shared_scope,
-    }
+    chat_scope = ACLScope(owner_user_id=owner_user_id, shared_scope=shared_scope)
+    chat_acl = chat_scope.model_dump(mode="json")
     entities_payload = []
     relations_payload = [r.model_dump() for r in extraction.relations]
     try:
@@ -200,6 +198,7 @@ async def _stage_chat_graph(
                 name=e.name,
                 entity_type=e.entity_type,
                 owner_user_id=owner_user_id,
+                acl_scope=chat_scope,
                 source_id=f"chat:{message_id}",
             )
             id_map[e.name.strip().lower()] = resolved.entity_id
@@ -556,6 +555,7 @@ async def send_message(
 
             citations = [
                 {
+                    "evidence_id": ev.evidence_id or f"ev_{ev.chunk_id}",
                     "chunk_id": ev.chunk_id,
                     "doc_id": ev.doc_id,
                     "text": ev.text,
@@ -717,6 +717,7 @@ async def send_message(
 
     citations = [
         {
+            "evidence_id": ev.evidence_id or f"ev_{ev.chunk_id}",
             "chunk_id": ev.chunk_id,
             "doc_id": ev.doc_id,
             "text": ev.text,
@@ -1022,6 +1023,7 @@ async def regenerate_message(
                 owner_user_id=current_user.user_id,
                 is_admin=current_user.is_admin,
                 answer_policy="grounded_plus_web",
+                force_regenerate=True,
                 record_history=True,
             )
         )
@@ -1047,6 +1049,7 @@ async def regenerate_message(
 
     citations = [
         {
+            "evidence_id": ev.evidence_id or f"ev_{ev.chunk_id}",
             "chunk_id": ev.chunk_id,
             "doc_id": ev.doc_id,
             "text": ev.text,

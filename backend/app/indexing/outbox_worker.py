@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 # Step 4 keeps only the edge types listed in the revamp plan. Extracted
 # predicate edges (OWNED_BY, LED_BY, etc.) were replaced by Document-MENTIONS
 # and CO_OCCURS aggregations; VERSION_OF remains the one extracted edge.
-GRAPH_RELATION_TYPES = {"VERSION_OF"}
+GRAPH_RELATION_TYPES = {"VERSION_OF", "SAME_AS"}
 
 
 class OutboxWorker:
@@ -236,6 +236,7 @@ class OutboxWorker:
                     answer_entities=answer_entities,
                     cites=payload.get("cites", []),
                     web_sources=payload.get("web_sources", []),
+                    evidence_ids=payload.get("evidence_ids", []),
                 )
 
             elif event_type == OutboxEventType.WEB_WRITE_BACK.value:

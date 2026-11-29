@@ -46,6 +46,7 @@ def test_exact_cache_key_generation() -> None:
                 str(DEFAULT_INDEX_VERSION),
                 "v1",
                 "grounded_only",
+                "public",
                 "which database is source of truth?",
             )
         ).encode("utf-8")
@@ -57,13 +58,13 @@ def test_exact_cache_key_generation() -> None:
     ) == expected
 
 
-def test_exact_key_uses_only_documented_inputs() -> None:
+def test_exact_key_uses_documented_inputs_including_shared_scope() -> None:
     query = "What is the oncall policy?"
     alice = ACLScope.owner("usr_alice_01")
     shared = ACLScope.shared("team_a")
 
     base = generate_exact_cache_key(query, alice, owner_user_id="usr_alice_01")
-    assert base == generate_exact_cache_key("  WHAT is the oncall POLICY? ", shared, owner_user_id="usr_alice_01")
+    assert base != generate_exact_cache_key("  WHAT is the oncall POLICY? ", shared, owner_user_id="usr_alice_01")
     assert base != generate_exact_cache_key(query, alice, owner_user_id="usr_bob_02")
     assert base != generate_exact_cache_key(
         query, alice, owner_user_id="usr_alice_01", index_version=DEFAULT_INDEX_VERSION + 1

@@ -1,0 +1,70 @@
+"""Derive the ACL boundary of a synthesized answer from cited evidence."""
+
+from collections.abc import Mapping, Sequence
+from typing import Any
+
+from app.core.acl import ACLScope
+from app.domain import Evidence
+
+
+def _thread_viewers(scope: ACLScope) -> list[tuple[str | None, frozenset[str]]]:
+    """Represent every kind of viewer covered by a thread scope.
+
+    An owner is assumed to hold the thread's shared grants; each shared grant
+    is also checked on its own so an owner-private source cannot be mistaken
+    for data visible to the whole shared scope.
+    """
+    owners = scope.sorted_owner_ids()
+    shared = frozenset(scope.shared_scopes)
+    if scope.deny_all:
+        return []
+    if not owners and not shared:
+        return [(None, frozenset())]
+
+    viewers: list[tuple[str | None, frozenset[str]]] = []
+    for owner in owners:
+        viewers.append((owner, shared))
+    for group in sorted(shared):
+        viewers.append((None, frozenset({group})))
+    return viewers
+
+
+def evidence_visible_to_scope(
+    evidence_scope: ACLScope | None,
+    thread_scope: ACLScope,
+) -> bool:
+    """Return whether one evidence item is visible to the entire thread scope."""
+    if evidence_scope is None or evidence_scope.deny_all:
+        return False
+    viewers = _thread_viewers(thread_scope)
+    if not viewers:
+        return False
+    return all(
+        evidence_scope.permits(owner_user_id=owner, shared_scopes=shared)
+        for owner, shared in viewers
+    )
+
+
+def derive_answer_scope(
+    *,
+    thread_scope: ACLScope,
+    evidence: Sequence[Evidence],
+    owner_user_id: str | None,
+) -> ACLScope:
+    """Keep the thread scope only when every cited source is visible to it.
+
+    A single private or unverifiable source narrows the answer to its owner;
+    without an owner the answer is denied to everyone rather than widened.
+    """
+    if not evidence:
+        return thread_scope
+    if all(evidence_visible_to_scope(item.acl_scope, thread_scope) for item in evidence):
+        return thread_scope
+    if owner_user_id:
+        return ACLScope.owner(owner_user_id)
+    return ACLScope(deny_all=True)
+
+
+def should_bypass_exact_cache(state: Mapping[str, Any]) -> bool:
+    """Regeneration and forced-web probes must never replay a cached answer."""
+    return bool(state.get("force_regenerate") or state.get("force_web"))

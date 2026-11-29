@@ -43,6 +43,7 @@ class RAGState(TypedDict, total=False):
     # Diagnostic baseline flag: run retrieval, but force the web branch even if
     # a previous run indexed a page for the same topic.
     force_web: bool
+    force_regenerate: bool
     route: str  # "cache", "vector", "graph", "hybrid", "abstain"
     is_cached: bool
     evidence: list[Evidence]

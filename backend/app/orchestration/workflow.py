@@ -28,6 +28,7 @@ from app.observability.stage_timing import (
     timing_snapshot,
 )
 from app.orchestration.answer_metadata import build_answer_metadata
+from app.orchestration.answer_scope import derive_answer_scope, should_bypass_exact_cache
 from app.orchestration.condense import condense_query
 from app.orchestration.grounding import asks_about_absent_entity
 from app.orchestration.state import AnswerPolicy, AnswerSourceKind, RAGState, RetrievalConfig
@@ -279,7 +280,7 @@ class RAGOrchestrator:
             # A comparison run can disable the exact cache entirely:
             # a hit would return an answer produced by a different config.
             # Forced-web probes must also bypass cached doc answers.
-            if not self.cache_enabled or state.get("force_web", False):
+            if not self.cache_enabled or should_bypass_exact_cache(state):
                 return {"is_cached": False, "spans": spans}
 
             query = state.get("rewritten_query") or state["query"]
@@ -680,6 +681,7 @@ class RAGOrchestrator:
                         score=1.0,
                         retrieval_method="web",
                         provenance=Provenance.from_agent(page.url, confidence=0.7),
+                        evidence_id=f"ev_web_{hashlib.sha256(page.url.encode()).hexdigest()[:12]}",
                     )
                     for page in pages
                 ]
@@ -865,7 +867,11 @@ class RAGOrchestrator:
                     source_kind=source_kind,
                     web_sources=web_sources,
                 )
-                scope = state.get("acl_scope", ACLScope.public())
+                scope = derive_answer_scope(
+                    thread_scope=state.get("acl_scope", ACLScope.public()),
+                    evidence=evidence,
+                    owner_user_id=state.get("owner_user_id"),
+                )
                 prompt_version = state.get("prompt_version", PROMPT_VERSION)
                 self.exact_cache.set(
                     query_to_cache,
@@ -975,6 +981,7 @@ class RAGOrchestrator:
         retrieval_config: RetrievalConfig = "full",
         retrieval_only: bool = False,
         force_web: bool = False,
+        force_regenerate: bool = False,
         owner_user_id: str | None = None,
         is_admin: bool = False,
         answer_policy: AnswerPolicy | None = None,
@@ -995,6 +1002,7 @@ class RAGOrchestrator:
                 retrieval_config=retrieval_config,
                 retrieval_only=retrieval_only,
                 force_web=force_web,
+                force_regenerate=force_regenerate,
                 owner_user_id=owner_user_id,
                 is_admin=is_admin,
                 answer_policy=answer_policy,
@@ -1006,16 +1014,22 @@ class RAGOrchestrator:
             persisted_timings = timing_snapshot()
             if should_record_history and not retrieval_only:
                 metadata = build_answer_metadata(final_state, stage_timings_ms=persisted_timings)
+                evidence = list(final_state.get("evidence", []))
+                answer_scope = derive_answer_scope(
+                    thread_scope=acl_scope or ACLScope.public(),
+                    evidence=evidence,
+                    owner_user_id=owner_user_id,
+                )
                 record_kwargs: dict[str, Any] = {
                     "session": None,
                     "raw_query": query,
                     "rewritten_query": str(final_state.get("rewritten_query") or query),
                     "answer": str(final_state.get("answer") or ""),
-                    "evidence": list(final_state.get("evidence", [])),
+                    "evidence": evidence,
                     "source_kind": str(final_state.get("source_kind", "docs")),
                     "web_sources": list(final_state.get("web_sources", []) or []),
                     "answer_policy": policy,
-                    "acl_scope": acl_scope or ACLScope.public(),
+                    "acl_scope": answer_scope,
                     "owner_user_id": owner_user_id,
                     "thread_id": thread_id,
                     "source": str(metadata["source"]),
@@ -1058,6 +1072,7 @@ class RAGOrchestrator:
         retrieval_config: RetrievalConfig = "full",
         retrieval_only: bool = False,
         force_web: bool = False,
+        force_regenerate: bool = False,
         owner_user_id: str | None = None,
         is_admin: bool = False,
         answer_policy: AnswerPolicy | None = None,
@@ -1083,6 +1098,7 @@ class RAGOrchestrator:
             "retrieval_config": retrieval_config,
             "retrieval_only": retrieval_only,
             "force_web": force_web,
+            "force_regenerate": force_regenerate,
             "answer_policy": policy,
             "source_kind": "docs",
             "prompt_version": PROMPT_VERSION,

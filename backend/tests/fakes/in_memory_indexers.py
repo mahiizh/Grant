@@ -451,6 +451,7 @@ class FakeNeo4jIndexer:
         answer_entities: list[dict[str, Any]],
         cites: list[dict[str, Any]],
         web_sources: list[dict[str, Any]],
+        evidence_ids: list[str] | None = None,
     ) -> None:
         scope = acl_scope or {}
         query_owner = scope.get("owner_user_id") or owner_user_id
@@ -478,6 +479,7 @@ class FakeNeo4jIndexer:
             "is_abstention": is_abstention,
             "entities": answer_entities,
             "cites": cites,
+            "evidence_ids": list(evidence_ids or []),
             "web_sources": web_sources,
             "acl_scope": scope,
             "ingested_at": ingested_at,

@@ -13,9 +13,8 @@ def normalize_query(query: str) -> str:
 
 
 def hash_acl_scope(acl_scope: ACLScope) -> str:
-    """Deterministic hash of an ACL boundary, retained for diagnostics only."""
-    raw = f"{acl_scope.owner_user_id or ''}|{acl_scope.shared_scope or ''}"
-    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:12]
+    """Deterministic hash of a full owner/shared ACL boundary."""
+    return hashlib.sha256(acl_scope.scope_key().encode("utf-8")).hexdigest()[:12]
 
 
 def generate_exact_cache_key(
@@ -26,13 +25,11 @@ def generate_exact_cache_key(
     owner_user_id: str | None = None,
     answer_policy: str | None = None,
 ) -> str:
-    """Return the exact SHA-256 key for one owner-scoped answer.
+    """Return the exact SHA-256 key for one ACL-scoped answer.
 
-    The cache is exact, not semantic: the only inputs are the owner, the
-    per-owner index version, the prompt revision, the answer policy, and the
-    normalized question text. ``acl_scope`` is accepted for call-site
-    compatibility but deliberately excluded so the key matches the documented
-    contract exactly.
+    The cache is exact, not semantic: the owner, selected shared scope,
+    per-owner index version, prompt revision, answer policy, and normalized
+    question text are all key inputs.
     """
     policy = answer_policy
     if policy is None and ":" in prompt_version:
@@ -44,6 +41,7 @@ def generate_exact_cache_key(
             str(index_version),
             prompt_version,
             policy,
+            (acl_scope or ACLScope.public()).scope_key(),
             normalize_query(query),
         )
     )
