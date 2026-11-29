@@ -10,6 +10,12 @@ from fastapi.responses import StreamingResponse
 
 from app.api.schemas.query import EvidenceItem, QueryRequest, QueryResponse
 from app.core.auth import AuthenticatedUser, get_current_user
+from app.core.public_errors import (
+    PublicErrorCode,
+    log_server_error,
+    new_error_trace_id,
+    public_error_payload,
+)
 from app.observability.tracer import export_spans_to_db
 from app.orchestration.answer_metadata import build_answer_metadata
 from app.orchestration.budget import AskBudgetExceededError, run_with_ask_budget
@@ -110,7 +116,13 @@ async def query_pipeline(
             )
         )
     except AskBudgetExceededError as exc:
-        raise HTTPException(status_code=status.HTTP_504_GATEWAY_TIMEOUT, detail=str(exc)) from exc
+        log_server_error(
+            logger, exc, operation="query", trace_id=new_error_trace_id()
+        )
+        raise HTTPException(
+            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+            detail=public_error_payload(PublicErrorCode.ASK_BUDGET_EXCEEDED),
+        ) from exc
 
     await _export_spans(state)
     return _build_response(request, state)
@@ -169,11 +181,26 @@ async def query_pipeline_stream(
 
             state = await task
         except AskBudgetExceededError as exc:
-            yield _sse("error", {"detail": str(exc)})
+            log_server_error(
+                logger, exc, operation="query stream", trace_id=new_error_trace_id()
+            )
+            yield _sse(
+                "error",
+                {
+                    "detail": public_error_payload(
+                        PublicErrorCode.ASK_BUDGET_EXCEEDED
+                    )
+                },
+            )
             return
         except Exception as exc:
-            logger.exception("Ask stream failed")
-            yield _sse("error", {"detail": str(exc)})
+            log_server_error(
+                logger, exc, operation="query stream", trace_id=new_error_trace_id()
+            )
+            yield _sse(
+                "error",
+                {"detail": public_error_payload(PublicErrorCode.INTERNAL_ERROR)},
+            )
             return
         finally:
             if not task.done():

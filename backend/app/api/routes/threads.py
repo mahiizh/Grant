@@ -32,6 +32,12 @@ from app.api.schemas.threads import (
 from app.core.acl import ACLScope
 from app.core.auth import AuthenticatedUser, get_current_user
 from app.core.config import get_settings
+from app.core.public_errors import (
+    PublicErrorCode,
+    log_server_error,
+    new_error_trace_id,
+    public_error_payload,
+)
 from app.db.models import MessageRecord, ThreadRecord
 from app.db.outbox import OutboxEventType, OutboxService
 from app.db.postgres import get_db_session, get_session
@@ -669,11 +675,26 @@ async def send_message(
                     yield _sse("token", {"token": token})
                 state = await task
             except AskBudgetExceededError as exc:
-                yield _sse("error", {"detail": str(exc)})
+                log_server_error(
+                    logger, exc, operation="thread stream", trace_id=new_error_trace_id()
+                )
+                yield _sse(
+                    "error",
+                    {
+                        "detail": public_error_payload(
+                            PublicErrorCode.ASK_BUDGET_EXCEEDED
+                        )
+                    },
+                )
                 return
             except Exception as exc:
-                logger.exception("Thread stream failed")
-                yield _sse("error", {"detail": str(exc)})
+                log_server_error(
+                    logger, exc, operation="thread stream", trace_id=new_error_trace_id()
+                )
+                yield _sse(
+                    "error",
+                    {"detail": public_error_payload(PublicErrorCode.INTERNAL_ERROR)},
+                )
                 return
             finally:
                 if not task.done():
@@ -853,7 +874,11 @@ async def send_message(
             )
         )
     except AskBudgetExceededError as exc:
-        raise HTTPException(status_code=status.HTTP_504_GATEWAY_TIMEOUT, detail=str(exc)) from exc
+        log_server_error(logger, exc, operation="thread turn", trace_id=new_error_trace_id())
+        raise HTTPException(
+            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+            detail=public_error_payload(PublicErrorCode.ASK_BUDGET_EXCEEDED),
+        ) from exc
 
     rewritten = state.get("rewritten_query", req.content)
     route = state.get("route", "vector")
@@ -1194,7 +1219,11 @@ async def regenerate_message(
             )
         )
     except AskBudgetExceededError as exc:
-        raise HTTPException(status_code=status.HTTP_504_GATEWAY_TIMEOUT, detail=str(exc)) from exc
+        log_server_error(logger, exc, operation="thread turn", trace_id=new_error_trace_id())
+        raise HTTPException(
+            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+            detail=public_error_payload(PublicErrorCode.ASK_BUDGET_EXCEEDED),
+        ) from exc
 
     rewritten = state.get("rewritten_query", user_query)
     route = state.get("route", "vector")

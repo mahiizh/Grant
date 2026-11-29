@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import sys
 
 if sys.platform == "win32":
@@ -25,6 +26,12 @@ from app.api.routes import (
 )
 from app.core.config import get_settings
 from app.core.lifecycle import verify_infrastructure_live
+from app.core.public_errors import (
+    PublicErrorCode,
+    log_server_error,
+    new_error_trace_id,
+    public_error_payload,
+)
 from app.core.store_guard import (
     DEV_WRITE_TOKEN_HEADER,
     WRITE_METHODS,
@@ -33,6 +40,8 @@ from app.core.store_guard import (
 )
 from app.observability.tracer import setup_telemetry
 from app.runtime import shutdown_models, startup_models
+
+logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
@@ -65,6 +74,18 @@ def create_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    @app.exception_handler(Exception)
+    async def sanitize_unhandled_error(request: Request, exc: Exception) -> JSONResponse:
+        """Return a stable code; keep exception text and trace ID in server logs."""
+        trace_id = new_error_trace_id()
+        log_server_error(
+            logger, exc, operation=f"unhandled {request.method} {request.url.path}", trace_id=trace_id
+        )
+        return JSONResponse(
+            status_code=500,
+            content={"detail": public_error_payload(PublicErrorCode.INTERNAL_ERROR)},
+        )
 
     @app.middleware("http")
     async def guard_store_writes(request: Request, call_next: Any) -> Any:
