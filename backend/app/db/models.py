@@ -239,6 +239,9 @@ class QueryRecord(Base):
     rewritten_query: Mapped[str | None] = mapped_column(Text, nullable=True)
     query_hash: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     answer_policy: Mapped[str] = mapped_column(String(32), default="grounded_plus_web", nullable=False)
+    # Scope used when the query/answer lineage was recorded. Mixed evidence
+    # collapses this to an owner-only scope.
+    acl_scope: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utc_now, nullable=False, index=True
     )
@@ -274,6 +277,9 @@ class AnswerRecord(Base):
     stage_timings_ms: Mapped[dict[str, float]] = mapped_column(JSON, default=dict)
     is_abstention: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     citations: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
+    # Stable ids of the evidence passages cited by this answer.
+    evidence_ids: Mapped[list[str]] = mapped_column(JSON, default=list)
+    acl_scope: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     web_sources: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utc_now, nullable=False, index=True
@@ -293,6 +299,7 @@ class EntityRecord(Base):
     type_group: Mapped[str] = mapped_column(String(64), nullable=False)
     owner_user_id: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True)
     aliases: Mapped[list[str]] = mapped_column(JSON, default=list)
+    acl_scope: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utc_now, nullable=False
     )
