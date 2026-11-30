@@ -19,7 +19,7 @@ from sqlalchemy.orm import selectinload
 from app.core.acl import ACLScope
 from app.core.config import get_settings
 from app.core.store_guard import assert_writable_stores
-from app.db.models import Base, ChunkRecord, DocumentRecord
+from app.db.models import AnswerRecord, Base, ChunkRecord, DocumentRecord, MessageRecord
 from app.db.outbox import OutboxEventType, OutboxService
 from app.domain import (
     Chunk,
@@ -543,6 +543,73 @@ class DocumentRepository:
         return doc_record
 
     @classmethod
+    async def purge_history_citations(
+        cls,
+        session: AsyncSession,
+        doc_id: str,
+    ) -> int:
+        """Remove evidence snippets for ``doc_id`` from stored answers.
+
+        Answer history outlives documents and ACL grants. When a document is
+        deleted or its audience changes, retained citation text becomes stale
+        and can expose a passage the viewer can no longer retrieve. Purge the
+        citation payload, archived generations, evidence IDs, and subgraph
+        nodes in the same transaction as the source mutation.
+        """
+        removed = 0
+
+        messages = (await session.execute(select(MessageRecord))).scalars().all()
+        for message in messages:
+            citations = list(message.citations or [])
+            stale_chunk_ids = {
+                str(c.get("chunk_id"))
+                for c in citations
+                if c.get("doc_id") == doc_id and c.get("chunk_id")
+            }
+            kept = [c for c in citations if c.get("doc_id") != doc_id]
+            removed += len(citations) - len(kept)
+            message.citations = kept
+
+            generations: list[dict[str, Any]] = []
+            for generation in list(message.generations or []):
+                updated = dict(generation)
+                gen_citations = list(updated.get("citations") or [])
+                gen_kept = [c for c in gen_citations if c.get("doc_id") != doc_id]
+                removed += len(gen_citations) - len(gen_kept)
+                updated["citations"] = gen_kept
+                generations.append(updated)
+            message.generations = generations
+
+            if stale_chunk_ids:
+                message.subgraph_nodes = [
+                    node
+                    for node in (message.subgraph_nodes or [])
+                    if node not in stale_chunk_ids
+                ]
+
+        answers = (await session.execute(select(AnswerRecord))).scalars().all()
+        for answer in answers:
+            citations = list(answer.citations or [])
+            stale_evidence_ids = {
+                str(c.get("evidence_id"))
+                for c in citations
+                if c.get("doc_id") == doc_id and c.get("evidence_id")
+            }
+            kept = [c for c in citations if c.get("doc_id") != doc_id]
+            removed += len(citations) - len(kept)
+            answer.citations = kept
+            if stale_evidence_ids:
+                answer.evidence_ids = [
+                    evidence_id
+                    for evidence_id in (answer.evidence_ids or [])
+                    if evidence_id not in stale_evidence_ids
+                ]
+
+        if removed:
+            await session.flush()
+        return removed
+
+    @classmethod
     async def update_document_acl(
         cls,
         session: AsyncSession,
@@ -587,6 +654,7 @@ class DocumentRepository:
         if not changed:
             return record
 
+        await cls.purge_history_citations(session=session, doc_id=doc_id)
         domain = cls._record_to_domain_doc(record)
         OutboxService.stage_event(
             session=session,
@@ -647,6 +715,8 @@ class DocumentRepository:
         record = result.scalar_one_or_none()
         if record is None:
             return False
+
+        await cls.purge_history_citations(session=session, doc_id=doc_id)
 
         # Stage DOCUMENT_DELETED outbox event
         owner_user_id = record.owner_user_id

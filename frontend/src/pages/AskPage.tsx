@@ -7,6 +7,7 @@ import { StageStepper, PipelineStage } from "../features/StageStepper";
 import { EvidenceInspector, EvidenceChunk, SpanRecord } from "../features/EvidenceInspector";
 import { AnswerSourceBadge } from "../features/AnswerSourceBadge";
 import { PromptComposer, RetrievalMode } from "../features/PromptComposer";
+import { citationsForVersion } from "../lib/citations";
 import { useGraph } from "../lib/api/hooks/useGraph";
 import type { GraphLink, GraphNode } from "../types/graph";
 import {
@@ -161,12 +162,16 @@ export function AskPage() {
     return assistantMsgs.length > 0 ? assistantMsgs[assistantMsgs.length - 1] : null;
   }, [activeThread, selectedMessageId, liveStreamingMessage]);
 
-  // Map active assistant message citations to EvidenceChunk
+  // The inspector must follow the generation selected in the version switcher,
+  // not always the newest answer's evidence.
+  const displayedVersionIndex = activeAsstMsg
+    ? versionIndices[activeAsstMsg.message_id] ?? 0
+    : 0;
+  const activeCitations = citationsForVersion(activeAsstMsg, displayedVersionIndex);
+
+  // Map selected-generation citations to EvidenceChunk
   const chunks: EvidenceChunk[] = useMemo(() => {
-    if (!activeAsstMsg || !activeAsstMsg.citations || activeAsstMsg.citations.length === 0) {
-      return [];
-    }
-    return activeAsstMsg.citations.map((c, idx) => ({
+    return activeCitations.map((c, idx) => ({
       id: idx + 1,
       file: c.doc_id,
       chunkId: c.chunk_id,
@@ -177,7 +182,7 @@ export function AskPage() {
       tier: (c.doc_id.includes("rfc") || c.doc_id.includes("dual-write") ? 1 : 2) as 1 | 2 | 3,
       nodeIds: c.path || [c.chunk_id],
     }));
-  }, [activeAsstMsg]);
+  }, [activeCitations]);
 
   // Map active assistant message pipeline stages to SpanRecord
   const spans: SpanRecord[] = useMemo(() => {
@@ -795,10 +800,7 @@ export function AskPage() {
                     currentVerIdx === 0
                       ? msg.content
                       : msg.generations[currentVerIdx - 1]?.content || msg.content;
-                  const displayedCitations =
-                    currentVerIdx === 0
-                      ? msg.citations
-                      : msg.generations[currentVerIdx - 1]?.citations || msg.citations;
+                  const displayedCitations = citationsForVersion(msg, currentVerIdx);
                   const displayedSourceKind =
                     currentVerIdx === 0
                       ? msg.source_kind
