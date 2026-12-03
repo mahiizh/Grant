@@ -65,6 +65,29 @@ def derive_answer_scope(
     return ACLScope(deny_all=True)
 
 
+def cacheable_for_scope(
+    *,
+    thread_scope: ACLScope,
+    evidence: Sequence[Evidence],
+    owner_user_id: str | None,
+) -> bool:
+    """Return whether an answer may be cached under the selected query scope.
+
+    The exact cache is looked up before retrieval, so it can only replay an
+    answer under the caller's query scope. Cache a generated answer only when
+    every cited source is visible to every viewer in that scope; narrowed
+    answers are recorded in history but must not enter the replayable cache.
+    """
+    return (
+        derive_answer_scope(
+            thread_scope=thread_scope,
+            evidence=evidence,
+            owner_user_id=owner_user_id,
+        ).scope_key()
+        == thread_scope.scope_key()
+    )
+
+
 def should_bypass_exact_cache(state: Mapping[str, Any]) -> bool:
     """Regeneration and forced-web probes must never replay a cached answer."""
     return bool(state.get("force_regenerate") or state.get("force_web"))
