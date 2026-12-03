@@ -10,7 +10,7 @@ from typing import Any
 
 from langgraph.graph import END, StateGraph
 
-from app.cache.exact import ExactCache
+from app.cache.exact import ABSTENTION_CACHE_TTL_SECONDS, ExactCache
 from app.core.acl import ACLScope
 from app.core.config import get_settings
 from app.domain import Answer, Evidence, Provenance
@@ -28,7 +28,11 @@ from app.observability.stage_timing import (
     timing_snapshot,
 )
 from app.orchestration.answer_metadata import build_answer_metadata
-from app.orchestration.answer_scope import derive_answer_scope, should_bypass_exact_cache
+from app.orchestration.answer_scope import (
+    cacheable_for_scope,
+    derive_answer_scope,
+    should_bypass_exact_cache,
+)
 from app.orchestration.condense import condense_query
 from app.orchestration.grounding import asks_about_absent_entity
 from app.orchestration.state import AnswerPolicy, AnswerSourceKind, RAGState, RetrievalConfig
@@ -328,6 +332,7 @@ class RAGOrchestrator:
                     )
                     return {"is_cached": False, "spans": spans}
 
+                cache_hit_kind = "abstention" if hit.is_abstention else "answer"
                 spans.append(
                     {
                         "id": f"sp-{uuid.uuid4().hex[:6]}",
@@ -336,13 +341,15 @@ class RAGOrchestrator:
                         "start_ms": 22.0,
                         "duration_ms": 2.0,
                         "status": "hit",
-                        "meta": "Exact match found in cache",
+                        "meta": f"Exact match found in cache;cache_hit_kind={cache_hit_kind}",
                     }
                 )
                 return {
                     "answer": hit.answer or "",
                     "evidence": hit.evidence,
                     "is_cached": True,
+                    "is_abstention": hit.is_abstention,
+                    "cache_hit_kind": cache_hit_kind,
                     "cost_usd": 0.0,
                     "citations_valid": True,
                     "source_kind": cached_source_kind,
@@ -458,85 +465,95 @@ class RAGOrchestrator:
             # keeping the same hybrid RRF pool and CrossEncoder reranking.
             if config == "graph_forced" or route == "graph":
                 discovered_path: list[str] | None = None
-                matched_entities = await _maybe_await(
-                    self.graph_retriever.search_entities(
-                        query, top_k=5, filter_criteria=filter_criteria
-                    )
-                )
-                # Vector-seeded entities supplement Neo4j's literal name match.
-                # Deterministic query extraction keeps GLiNER off the Ask path.
-                seed_search = getattr(self.graph_retriever, "search_entity_seeds", None)
-                if callable(seed_search):
-                    seeds = await _maybe_await(
-                        seed_search(query, top_k=5, filter_criteria=filter_criteria)
-                    )
-                    known_names = {
-                        str(entity.get("name", "")).lower()
-                        for entity in matched_entities
-                        if isinstance(entity, dict)
-                    }
-                    for seed in seeds or []:
-                        name = str(seed.get("name") or "")
-                        if not name or name.lower() in known_names:
-                            continue
-                        matched_entities.append(
-                            {
-                                "id": seed.get("entity_id"),
-                                "name": name,
-                                "type": seed.get("entity_type"),
-                            }
-                        )
-                        known_names.add(name.lower())
-                if len(matched_entities) >= 2:
-                    ent_a = matched_entities[0]["name"]
-                    ent_b = matched_entities[1]["name"]
-                    discovered_path = await _maybe_await(
-                        self.graph_retriever.find_path(
-                            ent_a, ent_b, filter_criteria=filter_criteria
+                retrieval_degraded = False
+                try:
+                    matched_entities = await _maybe_await(
+                        self.graph_retriever.search_entities(
+                            query, top_k=5, filter_criteria=filter_criteria
                         )
                     )
-
-                if not discovered_path:
-                    # Try other pairs from the query-matched entities. No
-                    # hard-coded corpus identities or team-specific heuristics.
-                    names = [
-                        entity["name"]
-                        for entity in matched_entities[:4]
-                        if isinstance(entity, dict) and entity.get("name")
-                    ]
-                    for index, source in enumerate(names):
-                        for target in names[index + 1 :]:
-                            discovered_path = await _maybe_await(
-                                self.graph_retriever.find_path(
-                                    source, target, filter_criteria=filter_criteria
-                                )
+                    # Vector-seeded entities supplement Neo4j's literal name match.
+                    # Deterministic query extraction keeps GLiNER off the Ask path.
+                    seed_search = getattr(self.graph_retriever, "search_entity_seeds", None)
+                    if callable(seed_search):
+                        seeds = await _maybe_await(
+                            seed_search(query, top_k=5, filter_criteria=filter_criteria)
+                        )
+                        known_names = {
+                            str(entity.get("name", "")).lower()
+                            for entity in matched_entities
+                            if isinstance(entity, dict)
+                        }
+                        for seed in seeds or []:
+                            name = str(seed.get("name") or "")
+                            if not name or name.lower() in known_names:
+                                continue
+                            matched_entities.append(
+                                {
+                                    "id": seed.get("entity_id"),
+                                    "name": name,
+                                    "type": seed.get("entity_type"),
+                                }
                             )
+                            known_names.add(name.lower())
+                    if len(matched_entities) >= 2:
+                        ent_a = matched_entities[0]["name"]
+                        ent_b = matched_entities[1]["name"]
+                        discovered_path = await _maybe_await(
+                            self.graph_retriever.find_path(
+                                ent_a, ent_b, filter_criteria=filter_criteria
+                            )
+                        )
+
+                    if not discovered_path:
+                        # Try other pairs from the query-matched entities. No
+                        # hard-coded corpus identities or team-specific heuristics.
+                        names = [
+                            entity["name"]
+                            for entity in matched_entities[:4]
+                            if isinstance(entity, dict) and entity.get("name")
+                        ]
+                        for index, source in enumerate(names):
+                            for target in names[index + 1 :]:
+                                discovered_path = await _maybe_await(
+                                    self.graph_retriever.find_path(
+                                        source, target, filter_criteria=filter_criteria
+                                    )
+                                )
+                                if discovered_path:
+                                    break
                             if discovered_path:
                                 break
-                        if discovered_path:
-                            break
 
-                graph_evidence = (
-                    await _maybe_await(
-                        self.graph_retriever.retrieve_path_evidence(
-                            discovered_path, filter_criteria=filter_criteria
+                    graph_evidence = (
+                        await _maybe_await(
+                            self.graph_retriever.retrieve_path_evidence(
+                                discovered_path, filter_criteria=filter_criteria
+                            )
                         )
+                        if discovered_path
+                        else []
                     )
-                    if discovered_path
-                    else []
-                )
 
-                # Fuse all branches first: dense + sparse RRF candidates plus
-                # graph path evidence. Rerank the combined, deduplicated pool
-                # once, and only then cut to top-k. Graph evidence must never be
-                # appended after the reranker.
-                combined_evidence = await self.hybrid_retriever.search(
-                    query=query,
-                    top_k=5,
-                    filter_criteria=filter_criteria,
-                    rerank=True,
-                    extra_candidates=graph_evidence,
-                )
+                    # Fuse all branches first: dense + sparse RRF candidates plus
+                    # graph path evidence. Rerank the combined, deduplicated pool
+                    # once, and only then cut to top-k. Graph evidence must never be
+                    # appended after the reranker.
+                    combined_evidence = await self.hybrid_retriever.search(
+                        query=query,
+                        top_k=5,
+                        filter_criteria=filter_criteria,
+                        rerank=True,
+                        extra_candidates=graph_evidence,
+                    )
+                    retrieval_degraded = bool(
+                        getattr(self.hybrid_retriever, "last_search_degraded", False)
+                    )
+                except Exception as exc:
+                    logger.warning("Graph retrieval degraded due to exception: %s", exc)
+                    retrieval_degraded = True
+                    combined_evidence = []
+                    discovered_path = None
 
                 spans.append(
                     {
@@ -545,8 +562,11 @@ class RAGOrchestrator:
                         "service": "Neo4jGraph",
                         "start_ms": 30.0,
                         "duration_ms": 32.0,
-                        "status": "ok",
-                        "meta": f"Path: {' -> '.join(discovered_path) if discovered_path else 'none'}",
+                        "status": "warning" if retrieval_degraded else "ok",
+                        "meta": (
+                            f"degraded={retrieval_degraded}; "
+                            f"Path: {' -> '.join(discovered_path) if discovered_path else 'none'}"
+                        ),
                     }
                 )
                 return done(
@@ -554,16 +574,26 @@ class RAGOrchestrator:
                         "evidence": combined_evidence,
                         "path": discovered_path,
                         "spans": spans,
+                        "retrieval_degraded": retrieval_degraded,
                     }
                 )
 
             # Default to hybrid RRF search with CrossEncoder reranking
-            evidence = await self.hybrid_retriever.search(
-                query=query,
-                top_k=5,
-                filter_criteria=filter_criteria,
-                rerank=True,
-            )
+            retrieval_degraded = False
+            try:
+                evidence = await self.hybrid_retriever.search(
+                    query=query,
+                    top_k=5,
+                    filter_criteria=filter_criteria,
+                    rerank=True,
+                )
+                retrieval_degraded = bool(
+                    getattr(self.hybrid_retriever, "last_search_degraded", False)
+                )
+            except Exception as exc:
+                logger.warning("Retrieval degraded due to exception: %s", exc)
+                retrieval_degraded = True
+                evidence = []
             spans.append(
                 {
                     "id": f"sp-{uuid.uuid4().hex[:6]}",
@@ -572,10 +602,17 @@ class RAGOrchestrator:
                     "start_ms": 30.0,
                     "duration_ms": 28.0,
                     "status": "ok",
-                    "meta": f"Retrieved {len(evidence)} candidates",
+                    "meta": f"Retrieved {len(evidence)} candidates;degraded={retrieval_degraded}",
                 }
             )
-            return done({"evidence": evidence, "path": None, "spans": spans})
+            return done(
+                {
+                    "evidence": evidence,
+                    "path": None,
+                    "spans": spans,
+                    "retrieval_degraded": retrieval_degraded,
+                }
+            )
 
         # 5. Abstention Node
         def abstain_node(state: RAGState) -> dict[str, Any]:
@@ -591,6 +628,81 @@ class RAGOrchestrator:
                     "meta": "Honest abstention triggered - out-of-domain query or zero evidence",
                 }
             )
+
+            # Deterministic no-evidence abstentions are cacheable only when
+            # evidence is truly zero, retrieval is not degraded, and the route
+            # is not a router safety/unsupported abstention. Exclude unsafe-regex,
+            # grounded_only unanswerable-pattern, absent-named-entity, and any
+            # degraded retrieval response.
+            query_to_cache = state.get("rewritten_query") or state["query"]
+            query_scope = state.get("acl_scope", ACLScope.public())
+            evidence = list(state.get("evidence", []))
+            retrieval_degraded = bool(state.get("retrieval_degraded", False))
+            route = str(state.get("route", ""))
+            cache_skip_reason: str | None = None
+            if retrieval_degraded:
+                cache_skip_reason = "retrieval_degraded"
+            elif route == "abstain":
+                cache_skip_reason = "route_abstain"
+            elif len(evidence) != 0:
+                cache_skip_reason = "evidence_present"
+            elif should_bypass_exact_cache(state):
+                cache_skip_reason = "bypass_exact_cache"
+
+            if cache_skip_reason:
+                spans.append(
+                    {
+                        "id": f"sp-{uuid.uuid4().hex[:6]}",
+                        "name": "Abstention Cache: skip",
+                        "service": "ExactCache",
+                        "start_ms": 30.0,
+                        "duration_ms": 0.0,
+                        "status": "skip",
+                        "meta": f"reason={cache_skip_reason}",
+                    }
+                )
+            elif self.cache_enabled and cacheable_for_scope(
+                thread_scope=query_scope,
+                evidence=evidence,
+                owner_user_id=state.get("owner_user_id"),
+            ):
+                prompt_version = state.get("prompt_version", PROMPT_VERSION)
+                ans_obj = Answer(
+                    query=query_to_cache,
+                    answer=ABSTENTION_ANSWER,
+                    evidence=[],
+                    is_abstention=True,
+                    router_strategy=route or "vector",
+                    cost_usd=0.0,
+                    latency_ms=0.0,
+                    source_kind="docs",
+                    web_sources=[],
+                )
+                self.exact_cache.set(
+                    query_to_cache,
+                    ans_obj,
+                    query_scope,
+                    index_version=self.exact_cache.current_index_version(
+                        state.get("owner_user_id")
+                    ),
+                    prompt_version=prompt_version,
+                    ttl_seconds=ABSTENTION_CACHE_TTL_SECONDS,
+                    owner_user_id=state.get("owner_user_id"),
+                    answer_policy=state.get("answer_policy", "grounded_only"),
+                )
+            elif self.cache_enabled:
+                spans.append(
+                    {
+                        "id": f"sp-{uuid.uuid4().hex[:6]}",
+                        "name": "Abstention Cache: skip",
+                        "service": "ExactCache",
+                        "start_ms": 30.0,
+                        "duration_ms": 0.0,
+                        "status": "skip",
+                        "meta": "reason=not_cacheable_for_scope",
+                    }
+                )
+
             return {
                 "answer": ABSTENTION_ANSWER,
                 "is_abstention": True,
@@ -599,6 +711,7 @@ class RAGOrchestrator:
                 "source_kind": "docs",
                 "web_sources": [],
                 "spans": spans,
+                "retrieval_degraded": retrieval_degraded,
             }
 
         # 5a. Retrieval-only terminal node. It never calls the generation model;
@@ -924,7 +1037,10 @@ class RAGOrchestrator:
                 rejected["is_abstention"] = True
                 return rejected
 
-            # Populate the exact cache on successful generation (for live queries)
+            # Populate the exact cache only when the answer is safe to replay
+            # under the caller's selected query scope. The lookup happens before
+            # retrieval, so a narrowed answer scope cannot be used as a cache
+            # key: it would either be unreachable or leak wider-scope callers.
             if resp.content and evidence and cit_result.is_valid:
                 query_to_cache = state.get("rewritten_query") or state["query"]
                 ans_obj = Answer(
@@ -938,23 +1054,49 @@ class RAGOrchestrator:
                     source_kind=source_kind,
                     web_sources=web_sources,
                 )
-                scope = derive_answer_scope(
-                    thread_scope=state.get("acl_scope", ACLScope.public()),
+                query_scope = state.get("acl_scope", ACLScope.public())
+                retrieval_degraded = bool(state.get("retrieval_degraded", False))
+                if retrieval_degraded:
+                    spans.append(
+                        {
+                            "id": f"sp-{uuid.uuid4().hex[:6]}",
+                            "name": "Exact Cache: skip",
+                            "service": "ExactCache",
+                            "start_ms": 62.0,
+                            "duration_ms": 0.0,
+                            "status": "skip",
+                            "meta": "reason=retrieval_degraded",
+                        }
+                    )
+                elif cacheable_for_scope(
+                    thread_scope=query_scope,
                     evidence=evidence,
                     owner_user_id=state.get("owner_user_id"),
-                )
-                prompt_version = state.get("prompt_version", PROMPT_VERSION)
-                self.exact_cache.set(
-                    query_to_cache,
-                    ans_obj,
-                    scope,
-                    index_version=self.exact_cache.current_index_version(
-                        state.get("owner_user_id")
-                    ),
-                    prompt_version=prompt_version,
-                    owner_user_id=state.get("owner_user_id"),
-                    answer_policy=state.get("answer_policy", "grounded_only"),
-                )
+                ):
+                    prompt_version = state.get("prompt_version", PROMPT_VERSION)
+                    self.exact_cache.set(
+                        query_to_cache,
+                        ans_obj,
+                        query_scope,
+                        index_version=self.exact_cache.current_index_version(
+                            state.get("owner_user_id")
+                        ),
+                        prompt_version=prompt_version,
+                        owner_user_id=state.get("owner_user_id"),
+                        answer_policy=state.get("answer_policy", "grounded_only"),
+                    )
+                else:
+                    spans.append(
+                        {
+                            "id": f"sp-{uuid.uuid4().hex[:6]}",
+                            "name": "Exact Cache: skipped narrowed answer scope",
+                            "service": "ExactCache",
+                            "start_ms": 62.0,
+                            "duration_ms": 0.0,
+                            "status": "warning",
+                            "meta": "answer_scope narrower than query_scope",
+                        }
+                    )
 
             return {
                 "answer": resp.content,

@@ -31,6 +31,7 @@ class BM25Retriever:
             check_compatibility=False,
         )
         self.embedding_service = get_embedding_service()
+        self.last_search_degraded = False
 
     async def search(
         self,
@@ -44,6 +45,7 @@ class BM25Retriever:
             return []
 
         query_filter = filter_criteria.to_qdrant_filter() if filter_criteria is not None else None
+        self.last_search_degraded = False
         try:
             async with timed_stage("qdrant"):
                 results = await self.client.query_points(
@@ -59,6 +61,7 @@ class BM25Retriever:
                 )
         except Exception as e:
             logger.error("Sparse BM25 search failed: %s", e)
+            self.last_search_degraded = True
             return []
 
         filtered_results: list[tuple[str, float, dict[str, Any]]] = []

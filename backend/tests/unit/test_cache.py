@@ -15,7 +15,12 @@ def _fake_exact_cache(**kwargs: Any) -> ExactCache:
     return ExactCache(redis_client=cast(Any, FakeRedis()), **kwargs)
 
 
-def create_sample_answer(query: str, text: str, source_kind: str = "docs") -> Answer:
+def create_sample_answer(
+    query: str,
+    text: str,
+    source_kind: str = "docs",
+    acl_scope: ACLScope | None = None,
+) -> Answer:
     prov = Provenance.from_document("user_docs/rfc_001.md")
     ev = Evidence(
         chunk_id="chunk_01",
@@ -24,6 +29,7 @@ def create_sample_answer(query: str, text: str, source_kind: str = "docs") -> An
         score=0.95,
         retrieval_method="hybrid",
         provenance=prov,
+        acl_scope=acl_scope,
     )
     return Answer(
         query=query,
@@ -99,6 +105,23 @@ def test_exact_cache_hit_and_metrics() -> None:
     assert hit.router_strategy == "cache"
     assert hit.latency_ms < 2.0
     assert cache.stats["hits"] == 1
+
+
+def test_exact_cache_round_trips_evidence_acl_scope() -> None:
+    cache = _fake_exact_cache()
+    scope = ACLScope.shared("ops")
+    query = "What is the oncall escalation path?"
+    cache.set(
+        query,
+        create_sample_answer(query, "Page the oncall lead.", acl_scope=scope),
+        scope,
+    )
+
+    hit = cache.get(query, scope)
+
+    assert hit is not None
+    assert len(hit.evidence) == 1
+    assert hit.evidence[0].acl_scope == scope
 
 
 def test_exact_cache_owner_isolation() -> None:

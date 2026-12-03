@@ -14,6 +14,7 @@ class FakeExactCache:
         self._hits = 0
         self._misses = 0
         self.index_versions: dict[str, int] = {}
+        self.last_set_ttl: int | None = None
 
     def current_index_version(self, owner_user_id: str | None = None) -> int:
         return self.index_versions.get(owner_user_id or "anon", DEFAULT_INDEX_VERSION)
@@ -66,6 +67,10 @@ class FakeExactCache:
         owner_user_id: str | None = None,
         answer_policy: str | None = None,
     ) -> str:
+        if ttl_seconds is None:
+            from app.cache.exact import DOCS_CACHE_TTL_SECONDS, WEB_CACHE_TTL_SECONDS
+            ttl_seconds = WEB_CACHE_TTL_SECONDS if getattr(answer, "source_kind", "docs") == "web" else DOCS_CACHE_TTL_SECONDS
+        self.last_set_ttl = ttl_seconds
         key = generate_exact_cache_key(
             query=query,
             acl_scope=acl_scope,
@@ -80,6 +85,7 @@ class FakeExactCache:
             "hit_count": 0,
             "owner_user_id": owner_user_id,
             "shared_scope": acl_scope.shared_scope if acl_scope else None,
+            "acl_scope": acl_scope,
         }
         return key
 
@@ -93,6 +99,15 @@ class FakeExactCache:
 
     def invalidate_shared_scope(self, shared_scope: str) -> int:
         return self._invalidate(lambda entry: entry["shared_scope"] == shared_scope)
+
+    def invalidate_public_scope(self) -> int:
+        def _is_public(entry: dict[str, Any]) -> bool:
+            scope = entry.get("acl_scope")
+            if scope is None:
+                return entry.get("shared_scope") is None and not entry.get("owner_user_id")
+            return scope.scope_key() == "public"
+
+        return self._invalidate(_is_public)
 
     def _invalidate(self, predicate: Any) -> int:
         matches = [key for key, entry in self._store.items() if predicate(entry)]

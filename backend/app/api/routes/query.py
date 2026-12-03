@@ -80,6 +80,8 @@ def _build_response(request: QueryRequest, state: dict[str, Any]) -> QueryRespon
         query_id=state.get("query_id"),
         answer_id=state.get("answer_id"),
         stage_timings_ms=dict(state.get("stage_timings_ms", {}) or {}),
+        retrieval_degraded=bool(state.get("retrieval_degraded", False)),
+        cache_hit_kind=state.get("cache_hit_kind"),
     )
 
 

@@ -46,7 +46,9 @@ class RAGState(TypedDict, total=False):
     force_regenerate: bool
     route: str  # "cache", "vector", "graph", "hybrid", "abstain"
     is_cached: bool
+    cache_hit_kind: str | None
     evidence: list[Evidence]
+    retrieval_degraded: bool
     web_pages: list[dict[str, Any]]
     web_sources: list[dict[str, Any]]
     web_error: str | None

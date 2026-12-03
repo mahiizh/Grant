@@ -14,6 +14,9 @@ logger = logging.getLogger(__name__)
 # One day for grounded document answers; web facts go stale faster.
 DOCS_CACHE_TTL_SECONDS = 24 * 60 * 60
 WEB_CACHE_TTL_SECONDS = 6 * 60 * 60
+# Deterministic abstentions use the same bounded TTL as grounded document
+# answers; index-version/ACL invalidation remains the primary staleness guard.
+ABSTENTION_CACHE_TTL_SECONDS = DOCS_CACHE_TTL_SECONDS
 
 
 def _owner_version_key(owner_user_id: str | None) -> str:
@@ -29,6 +32,7 @@ class ExactCache:
         self._hits = 0
         self._misses = 0
         self.client: redis.Redis | None = None
+        self.last_set_ttl: int | None = None
         if not self.enabled:
             return
         try:
@@ -158,6 +162,7 @@ class ExactCache:
                 if answer.source_kind == "web"
                 else DOCS_CACHE_TTL_SECONDS
             )
+        self.last_set_ttl = ttl_seconds
 
         try:
             evidence_dicts = [
@@ -167,6 +172,7 @@ class ExactCache:
                     "text": ev.text,
                     "score": ev.score,
                     "retrieval_method": ev.retrieval_method,
+                    "acl_scope": ev.acl_scope.model_dump(mode="json") if ev.acl_scope else None,
                     "provenance": {
                         "tier": int(ev.provenance.tier),
                         "source_uri": ev.provenance.source_uri,
@@ -218,6 +224,38 @@ class ExactCache:
     def invalidate_shared_scope(self, shared_scope: str) -> int:
         """Purge cached responses written under a named shared scope."""
         return self._invalidate_field("shared_scope", shared_scope)
+
+    def invalidate_public_scope(self) -> int:
+        """Purge cached responses written under the public query scope.
+
+        Public documents are visible to every caller, so a public ingestion can
+        make a previously cached public abstention answerable for any owner.
+        Owner-scoped index versions do not invalidate those entries, hence the
+        explicit audience purge.
+        """
+        if not self.enabled or not self.client:
+            return 0
+        count = 0
+        try:
+            for k in self.client.scan_iter("exact:*"):
+                raw = self.client.get(k)
+                if not raw:
+                    continue
+                raw_str = raw.decode("utf-8") if isinstance(raw, bytes) else str(raw)
+                try:
+                    data = json.loads(raw_str)
+                except json.JSONDecodeError:
+                    continue
+                scope_payload = data.get("acl_scope")
+                if not isinstance(scope_payload, dict):
+                    continue
+                scope = ACLScope.from_payload(scope_payload)
+                if scope is not None and scope.scope_key() == "public":
+                    self.client.delete(k)
+                    count += 1
+        except Exception as e:
+            logger.error("Error invalidating public exact cache entries: %s", e)
+        return count
 
     def invalidate_owner(self, owner_user_id: str) -> int:
         """Purge cached responses written for one owner."""

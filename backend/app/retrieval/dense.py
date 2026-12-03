@@ -30,6 +30,7 @@ class DenseRetriever:
             check_compatibility=False,
         )
         self.embedding_service = get_embedding_service()
+        self.last_search_degraded = False
 
     async def search(
         self,
@@ -41,6 +42,7 @@ class DenseRetriever:
         dense_vec = await self.embedding_service.aembed_query_dense(query)
         query_filter = filter_criteria.to_qdrant_filter() if filter_criteria is not None else None
 
+        self.last_search_degraded = False
         try:
             async with timed_stage("qdrant"):
                 results = await self.client.query_points(
@@ -53,6 +55,7 @@ class DenseRetriever:
                 )
         except Exception as e:
             logger.error("Dense vector search failed: %s", e)
+            self.last_search_degraded = True
             return []
 
         filtered_results: list[tuple[str, float, dict[str, Any]]] = []

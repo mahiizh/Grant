@@ -29,7 +29,7 @@ class CacheInvalidator:
         self._current_index_version = initial_index_version
         self._redis: redis.Redis | None = redis_client
         if self._redis is None and exact_cache is not None:
-            self._redis = exact_cache.client
+            self._redis = getattr(exact_cache, "client", None)
         if self._redis is None:
             try:
                 self._redis = redis.Redis.from_url(get_settings().redis_url)
@@ -62,6 +62,12 @@ class CacheInvalidator:
         """Atomically bump the per-owner version after an index mutation."""
         legacy_version = self.increment_index_version()
         if self._redis is None:
+            cache = self.exact_cache
+            versions = getattr(cache, "index_versions", None)
+            if isinstance(versions, dict):
+                key = owner_user_id or "anon"
+                versions[key] = int(versions.get(key, DEFAULT_INDEX_VERSION)) + 1
+                return int(versions[key])
             return legacy_version
         try:
             return int(self._redis.incr(_owner_version_key(owner_user_id)))
@@ -94,6 +100,31 @@ class CacheInvalidator:
             self._redis.delete(key)  # type: ignore[union-attr]
         return len(keys)
 
+    def _purge_redis_public_scope(self) -> int:
+        """Delete exact Redis keys written under the public query scope."""
+        if self._redis is None:
+            return 0
+        count = 0
+        try:
+            for key in self._redis.scan_iter("exact:*"):
+                raw = self._redis.get(key)
+                if not raw:
+                    continue
+                raw_str = raw.decode("utf-8") if isinstance(raw, bytes) else str(raw)
+                data = json.loads(raw_str)
+                scope_payload = data.get("acl_scope")
+                if not isinstance(scope_payload, dict):
+                    continue
+                from app.core.acl import ACLScope
+
+                scope = ACLScope.from_payload(scope_payload)
+                if scope is not None and scope.scope_key() == "public":
+                    self._redis.delete(key)
+                    count += 1
+        except Exception as e:
+            logger.error("Failed scanning Redis cache for public entries: %s", e)
+        return count
+
     def count_document_keys(self, doc_id: str) -> int:
         """Count cache entries that still cite ``doc_id``."""
         if self._redis is None:
@@ -124,5 +155,13 @@ class CacheInvalidator:
                     summary["exact_keys_purged"] = summary.get(
                         "exact_keys_purged", 0
                     ) + self.exact_cache.invalidate_shared_scope(shared_scope)
+                # Any index mutation can make a public abstention answerable.
+                summary["exact_keys_purged"] = summary.get(
+                    "exact_keys_purged", 0
+                ) + self.exact_cache.invalidate_public_scope()
+            else:
+                summary["redis_keys_purged"] = summary.get(
+                    "redis_keys_purged", 0
+                ) + self._purge_redis_public_scope()
 
         return summary

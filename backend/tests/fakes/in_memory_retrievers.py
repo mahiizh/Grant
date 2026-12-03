@@ -193,6 +193,7 @@ class FakeHybridRetriever:
                     score=score,
                     retrieval_method=method,
                     provenance=chunk.provenance,
+                    acl_scope=chunk.acl_scope,
                 )
             )
         return evidence
@@ -264,6 +265,7 @@ class FakeHybridRetriever:
                     score=dense_scores.get(chunk_id, 0.0),
                     retrieval_method="hybrid",
                     provenance=chunk.provenance,
+                    acl_scope=chunk.acl_scope,
                 )
             )
         if rerank and self.reranker is not None and evidence_list:

@@ -4,6 +4,8 @@ import time
 from collections.abc import Sequence
 from typing import Any
 
+from qdrant_client import AsyncQdrantClient
+
 from app.core.acl import ACLScope
 from app.core.config import get_settings
 from app.domain import Evidence, Provenance, SourceTier
@@ -47,10 +49,17 @@ class HybridRetriever:
         prefetch_multiplier: int | None = None,
         reranker: Any | None = None,
         rerank_timeout_seconds: float | None = None,
+        client: AsyncQdrantClient | None = None,
     ) -> None:
         settings = get_settings()
-        self.dense = dense_retriever or DenseRetriever()
-        self.sparse = bm25_retriever or BM25Retriever()
+        shared_client = client
+        if shared_client is None and dense_retriever is None and bm25_retriever is None:
+            shared_client = AsyncQdrantClient(
+                url=f"http://{settings.QDRANT_HOST}:{settings.QDRANT_PORT}",
+                check_compatibility=False,
+            )
+        self.dense = dense_retriever or DenseRetriever(client=shared_client)
+        self.sparse = bm25_retriever or BM25Retriever(client=shared_client)
         self.rrf_k = rrf_k if rrf_k is not None else settings.RRF_K
         self.prefetch_multiplier = (
             prefetch_multiplier
@@ -63,6 +72,7 @@ class HybridRetriever:
             else settings.RERANK_TIMEOUT_SECONDS
         )
         self.reranker = reranker or get_reranker()
+        self.last_search_degraded = False
 
     @staticmethod
     def _to_evidence(
@@ -157,12 +167,29 @@ class HybridRetriever:
         """
         prefetch_limit = prefetch_k if prefetch_k is not None else top_k * self.prefetch_multiplier
 
-        # 1. Fetch dense candidates
-        dense_candidates = await self.dense.search(
-            query=query,
-            top_k=prefetch_limit,
-            filter_criteria=filter_criteria,
-        )
+        # 1-2. Fetch dense and sparse candidates concurrently. Both are
+        # read-only, ACL-filtered retrievals over the same query.
+        self.last_search_degraded = False
+        try:
+            dense_candidates, sparse_candidates = await asyncio.gather(
+                self.dense.search(
+                    query=query,
+                    top_k=prefetch_limit,
+                    filter_criteria=filter_criteria,
+                ),
+                self.sparse.search(
+                    query=query,
+                    top_k=prefetch_limit,
+                    filter_criteria=filter_criteria,
+                ),
+            )
+        except Exception:
+            self.last_search_degraded = True
+            raise
+        dense_degraded = bool(getattr(self.dense, "last_search_degraded", False))
+        sparse_degraded = bool(getattr(self.sparse, "last_search_degraded", False))
+        # Any partial store degradation means the response must not be cached.
+        self.last_search_degraded = dense_degraded or sparse_degraded
         dense_ranked_ids = [cid for cid, _, _ in dense_candidates]
         # Qdrant returns cosine similarity for the dense vector. RRF scores are
         # rank-derived and cannot express relevance, so carry the dense cosine
@@ -170,12 +197,6 @@ class HybridRetriever:
         dense_scores: dict[str, float] = {cid: float(score) for cid, score, _ in dense_candidates}
         payloads: dict[str, dict[str, Any]] = {cid: p for cid, _, p in dense_candidates}
 
-        # 2. Fetch sparse candidates
-        sparse_candidates = await self.sparse.search(
-            query=query,
-            top_k=prefetch_limit,
-            filter_criteria=filter_criteria,
-        )
         sparse_ranked_ids = [cid for cid, _, _ in sparse_candidates]
         for cid, _, p in sparse_candidates:
             if cid not in payloads:

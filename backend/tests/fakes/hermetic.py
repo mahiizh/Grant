@@ -53,6 +53,10 @@ def load_corpus_chunks(corpus_dir: Path | str) -> list[Chunk]:
         scope = _scope_for(parsed.metadata)
         owner = parsed.metadata.get("owner_user_id")
         owner_user_id = str(owner) if owner else None
+        # Mirror the production Qdrant payload: an owner-scoped document carries
+        # ACLScope.owner(...), not a public scope with an owner_user_id field.
+        if owner_user_id is not None:
+            scope = ACLScope.owner(owner_user_id)
         produced = chunk_parsed_document(parsed, path.as_posix(), scope)
         if owner_user_id is not None:
             produced = [c.model_copy(update={"owner_user_id": owner_user_id}) for c in produced]

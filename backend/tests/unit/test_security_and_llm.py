@@ -73,6 +73,26 @@ def test_wrap_context_for_prompt() -> None:
     assert "</reference_context>" in wrapped
 
 
+def test_wrap_context_for_prompt_compacts_large_evidence() -> None:
+    prov = Provenance.from_document("corpus/rfc_001.md")
+    long_text = "IMPORTANT " * 500
+    ev = Evidence(
+        chunk_id="chunk_long_01",
+        doc_id="doc_rfc_001",
+        text=long_text,
+        score=0.9,
+        retrieval_method="hybrid",
+        provenance=prov,
+    )
+
+    wrapped = wrap_context_for_prompt([ev], max_chars_per_chunk=200, max_total_chars=500)
+
+    assert '<source_chunk id="chunk_long_01"' in wrapped
+    assert "IMPORTANT" in wrapped
+    assert len(wrapped) < 700
+    assert "[TRUNCATED]" in wrapped
+
+
 def test_sensitive_data_redaction() -> None:
     raw_log = (
         "API call with gemini key AIzaSyD12345678901234567890123456789012 and "

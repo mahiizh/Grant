@@ -90,6 +90,19 @@ class Settings(BaseSettings):
     RERANK_MAX_LENGTH: int = 256
     RERANK_TARGET_MS: float = 800.0
     RERANK_POOL_WORKERS: int = 1
+    # Adaptive rerank caps the cross-encoder head on cold misses. It never
+    # scores fewer candidates than top_k and never exceeds RERANK_MAX_CANDIDATES.
+    RERANK_ADAPTIVE_ENABLED: bool = True
+    RERANK_ADAPTIVE_CANDIDATES: int = 6
+    # Bounded, process-local cache of cross-encoder scores. Keys include the
+    # model name, query, passage text, and max length. Candidate lists are
+    # ACL-filtered before scoring, so the cache stores no evidence or answers.
+    RERANK_SCORE_CACHE_ENABLED: bool = True
+    RERANK_SCORE_CACHE_SIZE: int = 512
+    # Bounded, process-local cache of query embeddings. Keys include only the
+    # embedding model name and query text; no documents, ACL data, or answers.
+    QUERY_EMBED_CACHE_ENABLED: bool = True
+    QUERY_EMBED_CACHE_SIZE: int = 512
     # Local inference runs on a bounded pool, never on the event loop. Startup
     # builds each local model once and warms it before the API accepts traffic.
     MODEL_POOL_WORKERS: int = 2
@@ -101,6 +114,11 @@ class Settings(BaseSettings):
     # cosine score for the gate (including when reranking times out).
     EVIDENCE_MIN_RERANK_SCORE: float = 0.0
     EVIDENCE_MIN_DENSE_COSINE: float = 0.55
+    # LLM context compaction. Caps evidence text sent to generation to control
+    # prompt size/latency. Citations still reference chunk IDs; truncation is
+    # marked explicitly so the model does not hallucinate missing text.
+    LLM_EVIDENCE_MAX_CHARS_PER_CHUNK: int = 3000
+    LLM_EVIDENCE_MAX_TOTAL_CHARS: int = 12000
     # Answer policy and web grounding. The chat API defaults to grounded_plus_web;
     # the eval runner explicitly defaults to grounded_only.
     ANSWER_POLICY: Literal["grounded_only", "grounded_plus_web"] = "grounded_plus_web"

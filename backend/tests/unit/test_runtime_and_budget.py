@@ -102,6 +102,7 @@ class RecordingCrossEncoder:
 @pytest.mark.anyio
 async def test_rerank_uses_dedicated_pool_and_bounded_input(monkeypatch: Any) -> None:
     monkeypatch.setattr(get_settings(), "RERANK_MAX_CANDIDATES", 10)
+    monkeypatch.setattr(get_settings(), "RERANK_ADAPTIVE_ENABLED", False)
     monkeypatch.setattr(get_settings(), "RERANK_MAX_LENGTH", 256)
     model = RecordingCrossEncoder()
     reranker = CrossEncoderReranker(model=model)

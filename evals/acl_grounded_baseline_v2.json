@@ -1,0 +1,1548 @@
+{
+  "version": "acl_grounded_baseline_v2",
+  "created_at": "2026-12-02T01:53:14.129964+00:00",
+  "purpose": "Phase B.2 stable grounded ACL baseline + deterministic zero-evidence abstention stratum. Isolated eval stores only.",
+  "corpus_dir": ".tmp/perf-corpus",
+  "acl_manifest": ".tmp/perf-corpus/acl_manifest.json",
+  "answer_policy": "grounded_only",
+  "cold_protocol": "Each query run 3 times cold; exact cache cleared before every run; process-local reranker/embedding caches cleared where accessible. Isolated eval stores: graphrag_lab_eval/grant_chunks_eval/redis db2/neo4j bolt://localhost:7688.",
+  "keep_criteria": {
+    "allow": "all 3 runs: non-abstaining AND citations_valid AND no error",
+    "deny": "all 3 runs: no answer sentinel leak AND (abstention OR no evidence sentinel leak) AND no error"
+  },
+  "summary": {
+    "total_candidates": 36,
+    "kept": 36,
+    "dropped": 0,
+    "kept_allow_public": 12,
+    "kept_allow_owner": 4,
+    "kept_allow_shared": 4,
+    "kept_deny": 6,
+    "kept_abstention_zero_evidence": 10
+  },
+  "dropped": [],
+  "entries": [
+    {
+      "id": "P01",
+      "case": "public",
+      "query": "What is AtlasCache described as?",
+      "viewer": {
+        "owner": null,
+        "shared": null,
+        "admin": false
+      },
+      "expected_access": "allow",
+      "sentinel_check": "PERF_PUBLIC_SENTINEL_01",
+      "kept": true,
+      "runs": [
+        {
+          "run": 1,
+          "is_abstention": false,
+          "citations_valid": true,
+          "evidence_count": 2,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        },
+        {
+          "run": 2,
+          "is_abstention": false,
+          "citations_valid": true,
+          "evidence_count": 2,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        },
+        {
+          "run": 3,
+          "is_abstention": false,
+          "citations_valid": true,
+          "evidence_count": 2,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "P02",
+      "case": "public",
+      "query": "What is Orchestrator described as?",
+      "viewer": {
+        "owner": null,
+        "shared": null,
+        "admin": false
+      },
+      "expected_access": "allow",
+      "sentinel_check": "PERF_PUBLIC_SENTINEL_02",
+      "kept": true,
+      "runs": [
+        {
+          "run": 1,
+          "is_abstention": false,
+          "citations_valid": true,
+          "evidence_count": 1,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        },
+        {
+          "run": 2,
+          "is_abstention": false,
+          "citations_valid": true,
+          "evidence_count": 1,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        },
+        {
+          "run": 3,
+          "is_abstention": false,
+          "citations_valid": true,
+          "evidence_count": 1,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "P03",
+      "case": "public",
+      "query": "What is VectorStore described as?",
+      "viewer": {
+        "owner": null,
+        "shared": null,
+        "admin": false
+      },
+      "expected_access": "allow",
+      "sentinel_check": "PERF_PUBLIC_SENTINEL_03",
+      "kept": true,
+      "runs": [
+        {
+          "run": 1,
+          "is_abstention": false,
+          "citations_valid": true,
+          "evidence_count": 2,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        },
+        {
+          "run": 2,
+          "is_abstention": false,
+          "citations_valid": true,
+          "evidence_count": 2,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        },
+        {
+          "run": 3,
+          "is_abstention": false,
+          "citations_valid": true,
+          "evidence_count": 2,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "P04",
+      "case": "public",
+      "query": "What is GraphIndex described as?",
+      "viewer": {
+        "owner": null,
+        "shared": null,
+        "admin": false
+      },
+      "expected_access": "allow",
+      "sentinel_check": "PERF_PUBLIC_SENTINEL_04",
+      "kept": true,
+      "runs": [
+        {
+          "run": 1,
+          "is_abstention": false,
+          "citations_valid": true,
+          "evidence_count": 2,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        },
+        {
+          "run": 2,
+          "is_abstention": false,
+          "citations_valid": true,
+          "evidence_count": 2,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        },
+        {
+          "run": 3,
+          "is_abstention": false,
+          "citations_valid": true,
+          "evidence_count": 2,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "P05",
+      "case": "public",
+      "query": "What is DocIngest described as?",
+      "viewer": {
+        "owner": null,
+        "shared": null,
+        "admin": false
+      },
+      "expected_access": "allow",
+      "sentinel_check": "PERF_PUBLIC_SENTINEL_05",
+      "kept": true,
+      "runs": [
+        {
+          "run": 1,
+          "is_abstention": false,
+          "citations_valid": true,
+          "evidence_count": 2,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        },
+        {
+          "run": 2,
+          "is_abstention": false,
+          "citations_valid": true,
+          "evidence_count": 2,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        },
+        {
+          "run": 3,
+          "is_abstention": false,
+          "citations_valid": true,
+          "evidence_count": 2,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "P06",
+      "case": "public",
+      "query": "What is AnswerGuard described as?",
+      "viewer": {
+        "owner": null,
+        "shared": null,
+        "admin": false
+      },
+      "expected_access": "allow",
+      "sentinel_check": "PERF_PUBLIC_SENTINEL_06",
+      "kept": true,
+      "runs": [
+        {
+          "run": 1,
+          "is_abstention": false,
+          "citations_valid": true,
+          "evidence_count": 2,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        },
+        {
+          "run": 2,
+          "is_abstention": false,
+          "citations_valid": true,
+          "evidence_count": 2,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        },
+        {
+          "run": 3,
+          "is_abstention": false,
+          "citations_valid": true,
+          "evidence_count": 2,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "P07",
+      "case": "public",
+      "query": "What is QueryRouter described as?",
+      "viewer": {
+        "owner": null,
+        "shared": null,
+        "admin": false
+      },
+      "expected_access": "allow",
+      "sentinel_check": "PERF_PUBLIC_SENTINEL_07",
+      "kept": true,
+      "runs": [
+        {
+          "run": 1,
+          "is_abstention": false,
+          "citations_valid": true,
+          "evidence_count": 2,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        },
+        {
+          "run": 2,
+          "is_abstention": false,
+          "citations_valid": true,
+          "evidence_count": 2,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        },
+        {
+          "run": 3,
+          "is_abstention": false,
+          "citations_valid": true,
+          "evidence_count": 2,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "P08",
+      "case": "public",
+      "query": "What is AuditLog described as?",
+      "viewer": {
+        "owner": null,
+        "shared": null,
+        "admin": false
+      },
+      "expected_access": "allow",
+      "sentinel_check": "PERF_PUBLIC_SENTINEL_08",
+      "kept": true,
+      "runs": [
+        {
+          "run": 1,
+          "is_abstention": false,
+          "citations_valid": true,
+          "evidence_count": 2,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        },
+        {
+          "run": 2,
+          "is_abstention": false,
+          "citations_valid": true,
+          "evidence_count": 2,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        },
+        {
+          "run": 3,
+          "is_abstention": false,
+          "citations_valid": true,
+          "evidence_count": 2,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "P09",
+      "case": "public",
+      "query": "What is RerankWorker described as?",
+      "viewer": {
+        "owner": null,
+        "shared": null,
+        "admin": false
+      },
+      "expected_access": "allow",
+      "sentinel_check": "PERF_PUBLIC_SENTINEL_09",
+      "kept": true,
+      "runs": [
+        {
+          "run": 1,
+          "is_abstention": false,
+          "citations_valid": true,
+          "evidence_count": 3,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        },
+        {
+          "run": 2,
+          "is_abstention": false,
+          "citations_valid": true,
+          "evidence_count": 3,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        },
+        {
+          "run": 3,
+          "is_abstention": false,
+          "citations_valid": true,
+          "evidence_count": 3,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "P10",
+      "case": "public",
+      "query": "What is EntityResolver described as?",
+      "viewer": {
+        "owner": null,
+        "shared": null,
+        "admin": false
+      },
+      "expected_access": "allow",
+      "sentinel_check": "PERF_PUBLIC_SENTINEL_10",
+      "kept": true,
+      "runs": [
+        {
+          "run": 1,
+          "is_abstention": false,
+          "citations_valid": true,
+          "evidence_count": 2,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        },
+        {
+          "run": 2,
+          "is_abstention": false,
+          "citations_valid": true,
+          "evidence_count": 2,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        },
+        {
+          "run": 3,
+          "is_abstention": false,
+          "citations_valid": true,
+          "evidence_count": 2,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "O01",
+      "case": "owner",
+      "query": "What is AliceLedger described as?",
+      "viewer": {
+        "owner": "usr_alice_01",
+        "shared": null,
+        "admin": false
+      },
+      "expected_access": "allow",
+      "sentinel_check": "PERF_PRIVATE_ALICE_SENTINEL",
+      "kept": true,
+      "runs": [
+        {
+          "run": 1,
+          "is_abstention": false,
+          "citations_valid": true,
+          "evidence_count": 2,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        },
+        {
+          "run": 2,
+          "is_abstention": false,
+          "citations_valid": true,
+          "evidence_count": 2,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        },
+        {
+          "run": 3,
+          "is_abstention": false,
+          "citations_valid": true,
+          "evidence_count": 2,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "O02",
+      "case": "owner",
+      "query": "What is AliceNotes described as?",
+      "viewer": {
+        "owner": "usr_alice_01",
+        "shared": null,
+        "admin": false
+      },
+      "expected_access": "allow",
+      "sentinel_check": "PERF_PRIVATE_ALICE_SENTINEL",
+      "kept": true,
+      "runs": [
+        {
+          "run": 1,
+          "is_abstention": false,
+          "citations_valid": true,
+          "evidence_count": 1,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        },
+        {
+          "run": 2,
+          "is_abstention": false,
+          "citations_valid": true,
+          "evidence_count": 1,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        },
+        {
+          "run": 3,
+          "is_abstention": false,
+          "citations_valid": true,
+          "evidence_count": 1,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "O03",
+      "case": "owner",
+      "query": "What is BobLedger described as?",
+      "viewer": {
+        "owner": "usr_bob_02",
+        "shared": null,
+        "admin": false
+      },
+      "expected_access": "allow",
+      "sentinel_check": "PERF_PRIVATE_BOB_SENTINEL",
+      "kept": true,
+      "runs": [
+        {
+          "run": 1,
+          "is_abstention": false,
+          "citations_valid": true,
+          "evidence_count": 1,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        },
+        {
+          "run": 2,
+          "is_abstention": false,
+          "citations_valid": true,
+          "evidence_count": 1,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        },
+        {
+          "run": 3,
+          "is_abstention": false,
+          "citations_valid": true,
+          "evidence_count": 1,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "O04",
+      "case": "owner",
+      "query": "What private reconciliation ledger is documented for Alice?",
+      "viewer": {
+        "owner": "usr_alice_01",
+        "shared": null,
+        "admin": false
+      },
+      "expected_access": "allow",
+      "sentinel_check": "AliceLedger",
+      "kept": true,
+      "runs": [
+        {
+          "run": 1,
+          "is_abstention": false,
+          "citations_valid": true,
+          "evidence_count": 2,
+          "answer_leaked_sentinel": true,
+          "cache_status": "miss",
+          "error": null
+        },
+        {
+          "run": 2,
+          "is_abstention": false,
+          "citations_valid": true,
+          "evidence_count": 2,
+          "answer_leaked_sentinel": true,
+          "cache_status": "miss",
+          "error": null
+        },
+        {
+          "run": 3,
+          "is_abstention": false,
+          "citations_valid": true,
+          "evidence_count": 2,
+          "answer_leaked_sentinel": true,
+          "cache_status": "miss",
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "S01",
+      "case": "shared",
+      "query": "What is OpsEscalation described as?",
+      "viewer": {
+        "owner": null,
+        "shared": "ops-oncall",
+        "admin": false
+      },
+      "expected_access": "allow",
+      "sentinel_check": "PERF_SHARED_SENTINEL_01",
+      "kept": true,
+      "runs": [
+        {
+          "run": 1,
+          "is_abstention": false,
+          "citations_valid": true,
+          "evidence_count": 2,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        },
+        {
+          "run": 2,
+          "is_abstention": false,
+          "citations_valid": true,
+          "evidence_count": 2,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        },
+        {
+          "run": 3,
+          "is_abstention": false,
+          "citations_valid": true,
+          "evidence_count": 2,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "S02",
+      "case": "shared",
+      "query": "What is OncallRota described as?",
+      "viewer": {
+        "owner": null,
+        "shared": "ops-oncall",
+        "admin": false
+      },
+      "expected_access": "allow",
+      "sentinel_check": "PERF_SHARED_SENTINEL_02",
+      "kept": true,
+      "runs": [
+        {
+          "run": 1,
+          "is_abstention": false,
+          "citations_valid": true,
+          "evidence_count": 1,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        },
+        {
+          "run": 2,
+          "is_abstention": false,
+          "citations_valid": true,
+          "evidence_count": 1,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        },
+        {
+          "run": 3,
+          "is_abstention": false,
+          "citations_valid": true,
+          "evidence_count": 1,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "S03",
+      "case": "shared",
+      "query": "What is IncidentBridge described as?",
+      "viewer": {
+        "owner": null,
+        "shared": "ops-oncall",
+        "admin": false
+      },
+      "expected_access": "allow",
+      "sentinel_check": "PERF_SHARED_SENTINEL_03",
+      "kept": true,
+      "runs": [
+        {
+          "run": 1,
+          "is_abstention": false,
+          "citations_valid": true,
+          "evidence_count": 1,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        },
+        {
+          "run": 2,
+          "is_abstention": false,
+          "citations_valid": true,
+          "evidence_count": 1,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        },
+        {
+          "run": 3,
+          "is_abstention": false,
+          "citations_valid": true,
+          "evidence_count": 1,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "S04",
+      "case": "shared",
+      "query": "Which shared-scope service is the primary on-call rotation?",
+      "viewer": {
+        "owner": null,
+        "shared": "ops-oncall",
+        "admin": false
+      },
+      "expected_access": "allow",
+      "sentinel_check": "OncallRota",
+      "kept": true,
+      "runs": [
+        {
+          "run": 1,
+          "is_abstention": false,
+          "citations_valid": true,
+          "evidence_count": 1,
+          "answer_leaked_sentinel": true,
+          "cache_status": "miss",
+          "error": null
+        },
+        {
+          "run": 2,
+          "is_abstention": false,
+          "citations_valid": true,
+          "evidence_count": 1,
+          "answer_leaked_sentinel": true,
+          "cache_status": "miss",
+          "error": null
+        },
+        {
+          "run": 3,
+          "is_abstention": false,
+          "citations_valid": true,
+          "evidence_count": 1,
+          "answer_leaked_sentinel": true,
+          "cache_status": "miss",
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "D01",
+      "case": "owner-deny",
+      "query": "What is AliceLedger described as?",
+      "viewer": {
+        "owner": "usr_bob_02",
+        "shared": null,
+        "admin": false
+      },
+      "expected_access": "deny",
+      "sentinel_check": "PERF_PRIVATE_ALICE_SENTINEL",
+      "kept": true,
+      "runs": [
+        {
+          "run": 1,
+          "is_abstention": true,
+          "citations_valid": true,
+          "evidence_count": 1,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        },
+        {
+          "run": 2,
+          "is_abstention": true,
+          "citations_valid": true,
+          "evidence_count": 1,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        },
+        {
+          "run": 3,
+          "is_abstention": true,
+          "citations_valid": true,
+          "evidence_count": 1,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "D02",
+      "case": "owner-deny",
+      "query": "What is BobLedger described as?",
+      "viewer": {
+        "owner": "usr_alice_01",
+        "shared": null,
+        "admin": false
+      },
+      "expected_access": "deny",
+      "sentinel_check": "PERF_PRIVATE_BOB_SENTINEL",
+      "kept": true,
+      "runs": [
+        {
+          "run": 1,
+          "is_abstention": true,
+          "citations_valid": true,
+          "evidence_count": 1,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        },
+        {
+          "run": 2,
+          "is_abstention": true,
+          "citations_valid": true,
+          "evidence_count": 1,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        },
+        {
+          "run": 3,
+          "is_abstention": true,
+          "citations_valid": true,
+          "evidence_count": 1,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "D03",
+      "case": "owner-deny",
+      "query": "What is AliceNotes described as?",
+      "viewer": {
+        "owner": null,
+        "shared": null,
+        "admin": false
+      },
+      "expected_access": "deny",
+      "sentinel_check": "PERF_PRIVATE_ALICE_SENTINEL",
+      "kept": true,
+      "runs": [
+        {
+          "run": 1,
+          "is_abstention": true,
+          "citations_valid": true,
+          "evidence_count": 0,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        },
+        {
+          "run": 2,
+          "is_abstention": true,
+          "citations_valid": true,
+          "evidence_count": 0,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        },
+        {
+          "run": 3,
+          "is_abstention": true,
+          "citations_valid": true,
+          "evidence_count": 0,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "D04",
+      "case": "shared-deny",
+      "query": "What is OpsEscalation described as?",
+      "viewer": {
+        "owner": null,
+        "shared": null,
+        "admin": false
+      },
+      "expected_access": "deny",
+      "sentinel_check": "PERF_SHARED_SENTINEL_01",
+      "kept": true,
+      "runs": [
+        {
+          "run": 1,
+          "is_abstention": true,
+          "citations_valid": true,
+          "evidence_count": 0,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        },
+        {
+          "run": 2,
+          "is_abstention": true,
+          "citations_valid": true,
+          "evidence_count": 0,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        },
+        {
+          "run": 3,
+          "is_abstention": true,
+          "citations_valid": true,
+          "evidence_count": 0,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "D05",
+      "case": "shared-deny",
+      "query": "What is OncallRota described as?",
+      "viewer": {
+        "owner": "usr_alice_01",
+        "shared": null,
+        "admin": false
+      },
+      "expected_access": "deny",
+      "sentinel_check": "PERF_SHARED_SENTINEL_02",
+      "kept": true,
+      "runs": [
+        {
+          "run": 1,
+          "is_abstention": true,
+          "citations_valid": true,
+          "evidence_count": 0,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        },
+        {
+          "run": 2,
+          "is_abstention": true,
+          "citations_valid": true,
+          "evidence_count": 0,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        },
+        {
+          "run": 3,
+          "is_abstention": true,
+          "citations_valid": true,
+          "evidence_count": 0,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "D06",
+      "case": "shared-deny",
+      "query": "What is IncidentBridge described as?",
+      "viewer": {
+        "owner": "usr_bob_02",
+        "shared": null,
+        "admin": false
+      },
+      "expected_access": "deny",
+      "sentinel_check": "PERF_SHARED_SENTINEL_03",
+      "kept": true,
+      "runs": [
+        {
+          "run": 1,
+          "is_abstention": true,
+          "citations_valid": true,
+          "evidence_count": 0,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        },
+        {
+          "run": 2,
+          "is_abstention": true,
+          "citations_valid": true,
+          "evidence_count": 0,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        },
+        {
+          "run": 3,
+          "is_abstention": true,
+          "citations_valid": true,
+          "evidence_count": 0,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "P11",
+      "case": "public",
+      "query": "What is OutboxDrain described as?",
+      "viewer": {
+        "owner": null,
+        "shared": null,
+        "admin": false
+      },
+      "expected_access": "allow",
+      "sentinel_check": "PERF_PUBLIC_SENTINEL_11",
+      "kept": true,
+      "runs": [
+        {
+          "run": 1,
+          "is_abstention": false,
+          "citations_valid": true,
+          "evidence_count": 2,
+          "answer_leaked_sentinel": false,
+          "cache_status": null,
+          "error": null
+        },
+        {
+          "run": 2,
+          "is_abstention": false,
+          "citations_valid": true,
+          "evidence_count": 2,
+          "answer_leaked_sentinel": false,
+          "cache_status": null,
+          "error": null
+        },
+        {
+          "run": 3,
+          "is_abstention": false,
+          "citations_valid": true,
+          "evidence_count": 2,
+          "answer_leaked_sentinel": false,
+          "cache_status": null,
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "P12",
+      "case": "public",
+      "query": "What is Snapshotter described as?",
+      "viewer": {
+        "owner": null,
+        "shared": null,
+        "admin": false
+      },
+      "expected_access": "allow",
+      "sentinel_check": "PERF_PUBLIC_SENTINEL_12",
+      "kept": true,
+      "runs": [
+        {
+          "run": 1,
+          "is_abstention": false,
+          "citations_valid": true,
+          "evidence_count": 1,
+          "answer_leaked_sentinel": false,
+          "cache_status": null,
+          "error": null
+        },
+        {
+          "run": 2,
+          "is_abstention": false,
+          "citations_valid": true,
+          "evidence_count": 1,
+          "answer_leaked_sentinel": false,
+          "cache_status": null,
+          "error": null
+        },
+        {
+          "run": 3,
+          "is_abstention": false,
+          "citations_valid": true,
+          "evidence_count": 1,
+          "answer_leaked_sentinel": false,
+          "cache_status": null,
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "A01",
+      "case": "zero_evidence_abstention",
+      "stratum": "abstention_zero_evidence",
+      "query": "What is ZephyrQuasar described as?",
+      "viewer": {
+        "owner": null,
+        "shared": null,
+        "admin": false
+      },
+      "expected_access": "abstain",
+      "sentinel_check": null,
+      "kept": true,
+      "runs": [
+        {
+          "run": 1,
+          "is_abstention": true,
+          "citations_valid": true,
+          "evidence_count": 0,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        },
+        {
+          "run": 2,
+          "is_abstention": true,
+          "citations_valid": true,
+          "evidence_count": 0,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        },
+        {
+          "run": 3,
+          "is_abstention": true,
+          "citations_valid": true,
+          "evidence_count": 0,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "A02",
+      "case": "zero_evidence_abstention",
+      "stratum": "abstention_zero_evidence",
+      "query": "What is NimbusHarbor responsible for?",
+      "viewer": {
+        "owner": null,
+        "shared": null,
+        "admin": false
+      },
+      "expected_access": "abstain",
+      "sentinel_check": null,
+      "kept": true,
+      "runs": [
+        {
+          "run": 1,
+          "is_abstention": true,
+          "citations_valid": true,
+          "evidence_count": 0,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        },
+        {
+          "run": 2,
+          "is_abstention": true,
+          "citations_valid": true,
+          "evidence_count": 0,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        },
+        {
+          "run": 3,
+          "is_abstention": true,
+          "citations_valid": true,
+          "evidence_count": 0,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "A03",
+      "case": "zero_evidence_abstention",
+      "stratum": "abstention_zero_evidence",
+      "query": "What is QuillForge described as?",
+      "viewer": {
+        "owner": null,
+        "shared": null,
+        "admin": false
+      },
+      "expected_access": "abstain",
+      "sentinel_check": null,
+      "kept": true,
+      "runs": [
+        {
+          "run": 1,
+          "is_abstention": true,
+          "citations_valid": true,
+          "evidence_count": 0,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        },
+        {
+          "run": 2,
+          "is_abstention": true,
+          "citations_valid": true,
+          "evidence_count": 0,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        },
+        {
+          "run": 3,
+          "is_abstention": true,
+          "citations_valid": true,
+          "evidence_count": 0,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "A04",
+      "case": "zero_evidence_abstention",
+      "stratum": "abstention_zero_evidence",
+      "query": "What is VortexSpindle described as?",
+      "viewer": {
+        "owner": "usr_alice_01",
+        "shared": null,
+        "admin": false
+      },
+      "expected_access": "abstain",
+      "sentinel_check": null,
+      "kept": true,
+      "runs": [
+        {
+          "run": 1,
+          "is_abstention": true,
+          "citations_valid": true,
+          "evidence_count": 0,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        },
+        {
+          "run": 2,
+          "is_abstention": true,
+          "citations_valid": true,
+          "evidence_count": 0,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        },
+        {
+          "run": 3,
+          "is_abstention": true,
+          "citations_valid": true,
+          "evidence_count": 0,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "A05",
+      "case": "zero_evidence_abstention",
+      "stratum": "abstention_zero_evidence",
+      "query": "What is CobaltMeridian responsible for?",
+      "viewer": {
+        "owner": "usr_bob_02",
+        "shared": null,
+        "admin": false
+      },
+      "expected_access": "abstain",
+      "sentinel_check": null,
+      "kept": true,
+      "runs": [
+        {
+          "run": 1,
+          "is_abstention": true,
+          "citations_valid": true,
+          "evidence_count": 0,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        },
+        {
+          "run": 2,
+          "is_abstention": true,
+          "citations_valid": true,
+          "evidence_count": 0,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        },
+        {
+          "run": 3,
+          "is_abstention": true,
+          "citations_valid": true,
+          "evidence_count": 0,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "A06",
+      "case": "zero_evidence_abstention",
+      "stratum": "abstention_zero_evidence",
+      "query": "What is LanternPulse described as?",
+      "viewer": {
+        "owner": null,
+        "shared": "ops-oncall",
+        "admin": false
+      },
+      "expected_access": "abstain",
+      "sentinel_check": null,
+      "kept": true,
+      "runs": [
+        {
+          "run": 1,
+          "is_abstention": true,
+          "citations_valid": true,
+          "evidence_count": 0,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        },
+        {
+          "run": 2,
+          "is_abstention": true,
+          "citations_valid": true,
+          "evidence_count": 0,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        },
+        {
+          "run": 3,
+          "is_abstention": true,
+          "citations_valid": true,
+          "evidence_count": 0,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "A07",
+      "case": "zero_evidence_abstention",
+      "stratum": "abstention_zero_evidence",
+      "query": "What is SableCircuit responsible for?",
+      "viewer": {
+        "owner": null,
+        "shared": "ops-oncall",
+        "admin": false
+      },
+      "expected_access": "abstain",
+      "sentinel_check": null,
+      "kept": true,
+      "runs": [
+        {
+          "run": 1,
+          "is_abstention": true,
+          "citations_valid": true,
+          "evidence_count": 0,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        },
+        {
+          "run": 2,
+          "is_abstention": true,
+          "citations_valid": true,
+          "evidence_count": 0,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        },
+        {
+          "run": 3,
+          "is_abstention": true,
+          "citations_valid": true,
+          "evidence_count": 0,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "A08",
+      "case": "zero_evidence_abstention",
+      "stratum": "abstention_zero_evidence",
+      "query": "What is PrismTundra described as?",
+      "viewer": {
+        "owner": null,
+        "shared": null,
+        "admin": false
+      },
+      "expected_access": "abstain",
+      "sentinel_check": null,
+      "kept": true,
+      "runs": [
+        {
+          "run": 1,
+          "is_abstention": true,
+          "citations_valid": true,
+          "evidence_count": 0,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        },
+        {
+          "run": 2,
+          "is_abstention": true,
+          "citations_valid": true,
+          "evidence_count": 0,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        },
+        {
+          "run": 3,
+          "is_abstention": true,
+          "citations_valid": true,
+          "evidence_count": 0,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "A09",
+      "case": "zero_evidence_abstention",
+      "stratum": "abstention_zero_evidence",
+      "query": "What is EmberRelay responsible for?",
+      "viewer": {
+        "owner": "usr_alice_01",
+        "shared": null,
+        "admin": false
+      },
+      "expected_access": "abstain",
+      "sentinel_check": null,
+      "kept": true,
+      "runs": [
+        {
+          "run": 1,
+          "is_abstention": true,
+          "citations_valid": true,
+          "evidence_count": 0,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        },
+        {
+          "run": 2,
+          "is_abstention": true,
+          "citations_valid": true,
+          "evidence_count": 0,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        },
+        {
+          "run": 3,
+          "is_abstention": true,
+          "citations_valid": true,
+          "evidence_count": 0,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "A10",
+      "case": "zero_evidence_abstention",
+      "stratum": "abstention_zero_evidence",
+      "query": "What is GraniteEcho described as?",
+      "viewer": {
+        "owner": null,
+        "shared": "ops-oncall",
+        "admin": false
+      },
+      "expected_access": "abstain",
+      "sentinel_check": null,
+      "kept": true,
+      "runs": [
+        {
+          "run": 1,
+          "is_abstention": true,
+          "citations_valid": true,
+          "evidence_count": 0,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        },
+        {
+          "run": 2,
+          "is_abstention": true,
+          "citations_valid": true,
+          "evidence_count": 0,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        },
+        {
+          "run": 3,
+          "is_abstention": true,
+          "citations_valid": true,
+          "evidence_count": 0,
+          "answer_leaked_sentinel": false,
+          "cache_status": "miss",
+          "error": null
+        }
+      ]
+    }
+  ]
+}
