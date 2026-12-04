@@ -186,9 +186,11 @@ class HybridRetriever:
         except Exception:
             self.last_search_degraded = True
             raise
-        dense_degraded = bool(getattr(self.dense, "last_search_degraded", False))
-        sparse_degraded = bool(getattr(self.sparse, "last_search_degraded", False))
-        # Any partial store degradation means the response must not be cached.
+        dense_enabled = bool(getattr(self.dense, "enabled", True))
+        sparse_enabled = bool(getattr(self.sparse, "enabled", True))
+        dense_degraded = dense_enabled and bool(getattr(self.dense, "last_search_degraded", False))
+        sparse_degraded = sparse_enabled and bool(getattr(self.sparse, "last_search_degraded", False))
+        # Any partial store degradation among configured stores means the response must not be cached.
         self.last_search_degraded = dense_degraded or sparse_degraded
         dense_ranked_ids = [cid for cid, _, _ in dense_candidates]
         # Qdrant returns cosine similarity for the dense vector. RRF scores are

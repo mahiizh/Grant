@@ -22,7 +22,7 @@ def tokenize(text: str) -> list[str]:
 class BM25Retriever:
     """Production BM25 sparse retriever querying Qdrant sparse vectors."""
 
-    def __init__(self, client: AsyncQdrantClient | None = None) -> None:
+    def __init__(self, client: AsyncQdrantClient | None = None, enabled: bool = True) -> None:
         settings = get_settings()
         assert_writable_stores(settings)
         self.collection_name = settings.QDRANT_COLLECTION
@@ -31,6 +31,7 @@ class BM25Retriever:
             check_compatibility=False,
         )
         self.embedding_service = get_embedding_service()
+        self.enabled = enabled
         self.last_search_degraded = False
 
     async def search(
@@ -40,12 +41,15 @@ class BM25Retriever:
         filter_criteria: RetrievalFilter | None = None,
     ) -> list[tuple[str, float, dict[str, Any]]]:
         """Query Qdrant sparse BM25 vector index with owner/shared ACL payload filtering."""
+        self.last_search_degraded = False
+        if not getattr(self, "enabled", True):
+            return []
+
         sparse_vec = await self.embedding_service.aembed_query_sparse(query)
         if not sparse_vec.indices:
             return []
 
         query_filter = filter_criteria.to_qdrant_filter() if filter_criteria is not None else None
-        self.last_search_degraded = False
         try:
             async with timed_stage("qdrant"):
                 results = await self.client.query_points(

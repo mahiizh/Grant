@@ -51,14 +51,19 @@ class GraphRetriever:
         self,
         driver: AsyncDriver | None = None,
         entity_index: Any | None = None,
+        enabled: bool = True,
     ) -> None:
+        self.enabled = enabled
+        self._entity_index = entity_index
+        if not enabled:
+            self.driver = driver
+            return
         settings = get_settings()
         assert_writable_stores(settings)
         self.driver = driver or AsyncGraphDatabase.driver(
             settings.NEO4J_URI,
             auth=(settings.NEO4J_USER, settings.NEO4J_PASSWORD),
         )
-        self._entity_index = entity_index
 
     @staticmethod
     def _criteria(filter_criteria: RetrievalFilter | None) -> RetrievalFilter:

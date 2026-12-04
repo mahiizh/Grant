@@ -1,4 +1,4 @@
-"""Phase B: deterministic abstention caching tests (failing-first)."""
+﻿"""Phase B: deterministic abstention caching tests (failing-first)."""
 from datetime import UTC, datetime
 
 import pytest
@@ -660,3 +660,22 @@ async def test_partial_store_failure_returns_answer_but_not_cached() -> None:
     # Degraded response must be flagged in metadata/telemetry.
     assert first.get("retrieval_degraded") is True
     assert any("degraded" in str(s.get("meta", "")).lower() for s in first.get("spans", []))
+
+@pytest.mark.anyio
+async def test_graph_disabled_unconfigured_not_marked_degraded() -> None:
+    """An intentionally disabled/unconfigured graph store must not degrade responses."""
+    orchestrator, _ = build_hermetic_orchestrator(
+        [_chunk("c1", "d1", "AtlasCache is the public query result cache.", owner_user_id=None)]
+    )
+    orchestrator.graph_retriever.enabled = False
+    result = await orchestrator.run(
+        query="How does AtlasCache relate to QueryRouter?",
+        acl_scope=ACLScope.public(),
+        answer_policy="grounded_only",
+        retrieval_config="graph_forced",
+    )
+    assert result.get("retrieval_degraded") is False
+    assert result.get("is_cached") is False
+    # Should fall back to hybrid path, not error/degrade due to disabled graph.
+    assert isinstance(result.get("answer"), str)
+

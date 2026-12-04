@@ -463,7 +463,10 @@ class RAGOrchestrator:
             # Route to Graph if multi-hop detected. ``graph_forced`` bypasses
             # the router decision and takes this branch on every row while
             # keeping the same hybrid RRF pool and CrossEncoder reranking.
-            if config == "graph_forced" or route == "graph":
+            # If the graph store is intentionally disabled/unconfigured, fall
+            # through to the default hybrid path without marking degraded.
+            graph_enabled = bool(getattr(self.graph_retriever, "enabled", True))
+            if (config == "graph_forced" or route == "graph") and graph_enabled:
                 discovered_path: list[str] | None = None
                 retrieval_degraded = False
                 try:

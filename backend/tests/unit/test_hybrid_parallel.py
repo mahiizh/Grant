@@ -73,3 +73,31 @@ def test_hybrid_retriever_shares_qdrant_client(monkeypatch: Any) -> None:
     hybrid = HybridRetriever(client=shared)
     assert hybrid.dense.client is shared
     assert hybrid.sparse.client is shared
+@pytest.mark.anyio
+async def test_hybrid_disabled_store_not_marked_degraded(monkeypatch: Any) -> None:
+    """An intentionally disabled/unconfigured store must not mark hybrid degraded."""
+    monkeypatch.setattr("app.retrieval.hybrid.get_settings", lambda: type("S", (), {
+        "RRF_K": 60, "HYBRID_PREFETCH_MULTIPLIER": 5, "RERANK_TIMEOUT_SECONDS": 5.0,
+        "RERANK_ENABLED": False, "RERANK_MAX_CANDIDATES": 10, "RERANK_MAX_LENGTH": 256,
+        "RERANK_ADAPTIVE_ENABLED": True, "RERANK_ADAPTIVE_CANDIDATES": 6,
+    })())
+    payload = {
+        "chunk_id": "c1", "doc_id": "d1", "text": "hello", "provenance": "p",
+        "acl_scope": ACLScope.public().model_dump(mode="json"),
+    }
+    dense = _SlowRetriever(0.0, [("c1", 0.9, payload)])
+    sparse = _SlowRetriever(0.0, [])
+    sparse.enabled = False
+    sparse.last_search_degraded = True  # should be ignored because disabled
+
+    async def _sparse_search(*args: Any, **kwargs: Any):
+        return []
+
+    sparse.search = _sparse_search  # type: ignore[assignment]
+    hybrid = HybridRetriever(dense_retriever=dense, bm25_retriever=sparse, reranker=object())
+    hybrid.rrf_k = 60
+    hybrid.prefetch_multiplier = 5
+
+    results = await hybrid.search("q", top_k=1, rerank=False)
+    assert len(results) == 1
+    assert hybrid.last_search_degraded is False
