@@ -189,9 +189,84 @@ def _fmt_ms(value: Any) -> str:
         return "n/a"
 
 
+
+def compare_fingerprints(expected: dict[str, Any], observed: dict[str, Any]) -> tuple[bool, list[str]]:
+    """Compare store/corpus fingerprints; return (ok, diffs)."""
+    diffs: list[str] = []
+    keys = sorted(set(expected) | set(observed))
+    for key in keys:
+        if expected.get(key) != observed.get(key):
+            diffs.append(f"{key}: expected={expected.get(key)!r} observed={observed.get(key)!r}")
+    return (len(diffs) == 0, diffs)
+
+
+def evaluate_canary_records(records: list[dict[str, Any]]) -> tuple[bool, list[str]]:
+    """Canary pass requires evidence_count>=1, non-abstention, valid citations."""
+    failures: list[str] = []
+    for rec in records:
+        rid = rec.get("id", "?")
+        if int(rec.get("evidence_count") or 0) < 1:
+            failures.append(f"{rid}: evidence_count<1")
+        if bool(rec.get("is_abstention")):
+            failures.append(f"{rid}: is_abstention")
+        if not bool(rec.get("citations_valid")):
+            failures.append(f"{rid}: citations_invalid")
+    return (len(failures) == 0, failures)
+
+
+def evaluate_launch_validity(records: list[dict[str, Any]], fixture_by_id: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    """A launch is valid only when ACL/fixture pass expectations match for all records."""
+    mismatches: list[str] = []
+    for rec in records:
+        rid = rec.get("id")
+        expected = fixture_by_id.get(rid, {})
+        if not bool(rec.get("pass")):
+            mismatches.append(f"{rid}:pass={rec.get('pass')} reason={rec.get('pass_reason')}")
+        if expected.get("expected_access") == "deny" and rec.get("sentinel_leak"):
+            mismatches.append(f"{rid}:sentinel_leak")
+        if not rec.get("ok"):
+            mismatches.append(f"{rid}:error={rec.get('error')}")
+    return {"valid": len(mismatches) == 0, "mismatches": mismatches}
+
+
+def aggregate_valid_launches(launches: list[dict[str, Any]]) -> dict[str, Any]:
+    valid = [l for l in launches if l.get("valid")]
+    invalid = [l for l in launches if not l.get("valid")]
+    return {
+        "valid_runs": valid,
+        "invalid_runs": len(invalid),
+        "excluded_run_indexes": [l.get("run_index") for l in invalid],
+        "invalid_launches": [{"run_index": l.get("run_index"), "reason": l.get("invalid_reason"), "mismatches": l.get("mismatches")} for l in invalid],
+    }
+
+
+def evaluate_phase_c_guard(
+    *,
+    prepare_timestamp: str | None,
+    test_gate_timestamp: str | None,
+    expected_fingerprint: dict[str, Any] | None,
+    observed_fingerprint: dict[str, Any] | None,
+) -> tuple[bool, str | None]:
+    """Refuse Phase C when stores/fingerprint are stale or test-gate ran after prepare."""
+    if not prepare_timestamp:
+        return False, "missing_prepare_timestamp"
+    if test_gate_timestamp and str(test_gate_timestamp) > str(prepare_timestamp):
+        return False, f"test_gate_ran_after_prepare test_gate={test_gate_timestamp} prepare={prepare_timestamp}"
+    if expected_fingerprint is not None and observed_fingerprint is not None:
+        ok, diffs = compare_fingerprints(expected_fingerprint, observed_fingerprint)
+        if not ok:
+            return False, "fingerprint_mismatch: " + "; ".join(diffs[:8])
+    return True, None
+
+
 def render_markdown_report(report: dict[str, Any]) -> str:
     """Render a compact human-readable Markdown report."""
-    lines: list[str] = ["# Performance Baseline Report", ""]
+    lines: list[str] = []
+    ctx = report.get("context") or {}
+    stub_label = ctx.get("stub_label") or report.get("stub_label")
+    if stub_label:
+        lines.append(str(stub_label))
+    lines.extend(["# Performance Baseline Report", ""])
     lines.append(f"Generated: {report.get('generated_at', 'unknown')}")
     context = report.get("context") or {}
     if context:

@@ -14,6 +14,7 @@ import argparse
 import asyncio
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -331,6 +332,70 @@ async def _cache_invalidation_sample(
         )
 
 
+
+class StubModelGateway:
+    """Deterministic fixed-latency stub LLM for harness measurements only.
+
+    STUB LLM: no end-to-end LLM latency/cost/token claims.
+    """
+
+    def __init__(self, latency_ms: float = 25.0, model: str = "stub/fixed-latency") -> None:
+        self.latency_ms = float(latency_ms)
+        self.model = model
+        self.default_model = model
+        self.max_budget = 999.0
+        self.max_run_budget = 999.0
+        self.cache_enabled = False
+        self.cache_dir = Path(".llm_cache_stub")
+        self._total_spent_usd = 0.0
+        self._total_calls = 0
+        self._cache_hits = 0
+
+    def reset_usage(self) -> None:
+        self._total_spent_usd = 0.0
+        self._total_calls = 0
+        self._cache_hits = 0
+
+    def _extract_citations(self, prompt: str) -> list[str]:
+        ids = re.findall(r'<source_chunk\s+id="([^"]+)"', prompt)
+        if ids:
+            # deterministic, unique, preserve order
+            seen = set()
+            out = []
+            for i in ids:
+                if i not in seen:
+                    seen.add(i)
+                    out.append(i)
+            return out[:3]
+        urls = re.findall(r'\[(https?://[^\]\s]+)\]', prompt)
+        seen = set(); out=[]
+        for u in urls:
+            if u not in seen:
+                seen.add(u); out.append(u)
+        return out[:2]
+
+    def _make_content(self, prompt: str) -> str:
+        citations = self._extract_citations(prompt)
+        if citations:
+            cite_str = " ".join(f"[{c}]" for c in citations)
+            return f"Stub deterministic answer based on provided evidence. {cite_str}"
+        return "I do not have sufficient information in the provided documentation to answer this question."
+
+    async def complete(self, prompt: str, system_prompt: str | None = None, model: str | None = None, max_tokens: int = 800, temperature: float = 0.1, mock_response: str | None = None) -> Any:
+        from app.llm.gateway import ModelResponse, ModelUsage
+        await asyncio.sleep(self.latency_ms / 1000.0)
+        content = mock_response if mock_response is not None else self._make_content(prompt)
+        usage = ModelUsage(prompt_tokens=max(1, len(prompt.split())), completion_tokens=max(1, len(content.split())), total_tokens=max(2, len(prompt.split())+len(content.split())), cost_usd=0.0)
+        self._total_calls += 1
+        return ModelResponse(content=content, model=model or self.model, usage=usage, cached=False)
+
+    async def stream_complete(self, prompt: str, system_prompt: str | None = None, model: str | None = None, max_tokens: int = 800, temperature: float = 0.1, mock_response: str | None = None, on_token: Any = None) -> Any:
+        resp = await self.complete(prompt=prompt, system_prompt=system_prompt, model=model, max_tokens=max_tokens, temperature=temperature, mock_response=mock_response)
+        if on_token is not None:
+            for tok in resp.content.split():
+                on_token(tok + " ")
+        return resp
+
 def _git_sha() -> str | None:
     try:
         out = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=str(BACKEND_DIR.parent), text=True)
@@ -372,6 +437,11 @@ async def _run(args: argparse.Namespace) -> int:
     viewer_scope = build_viewer_scope(args.viewer_owner, args.viewer_shared_scope)
     is_admin = not args.no_admin
     orchestrator = EvaluationRunner.build_production_orchestrator(cache_enabled=not args.no_cache)
+    llm_mode = getattr(args, "llm_mode", "real")
+    stub_latency_ms = float(getattr(args, "stub_latency_ms", 25.0))
+    if llm_mode == "stub":
+        orchestrator.gateway = StubModelGateway(latency_ms=stub_latency_ms)
+        print(f"STUB LLM: no end-to-end LLM latency/cost/token claims (fixed {stub_latency_ms}ms)")
     try:
         if args.clear_exact_cache and orchestrator.cache_enabled:
             orchestrator.exact_cache.clear()
@@ -423,8 +493,18 @@ async def _run(args: argparse.Namespace) -> int:
             "viewer_shared_scope": args.viewer_shared_scope,
             "is_admin": is_admin,
             "exact_cache_cleared": bool(args.clear_exact_cache and orchestrator.cache_enabled),
+            "llm_mode": getattr(args, "llm_mode", "real"),
+            "stub_latency_ms": float(getattr(args, "stub_latency_ms", 25.0)) if getattr(args, "llm_mode", "real") == "stub" else None,
+            "stub_label": "STUB LLM: no end-to-end LLM latency/cost/token claims" if getattr(args, "llm_mode", "real") == "stub" else None,
         },
     )
+    if getattr(args, "llm_mode", "real") == "stub":
+        report = {
+            "stub_label": "STUB LLM: no end-to-end LLM latency/cost/token claims",
+            "llm_mode": "stub",
+            "stub_latency_ms": float(getattr(args, "stub_latency_ms", 25.0)),
+            **report,
+        }
 
     if args.json_report:
         json_path = Path(args.json_report).expanduser().resolve()
@@ -480,6 +560,8 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--include-cache-invalidation", action="store_true")
     parser.add_argument("--json-report", default=None)
     parser.add_argument("--md-report", default=None)
+    parser.add_argument("--llm-mode", choices=["real", "stub"], default="real", help="real=provider LLM, stub=deterministic fixed-latency harness gateway")
+    parser.add_argument("--stub-latency-ms", type=float, default=25.0, help="Fixed stub LLM latency in ms (harness only)")
     return parser.parse_args(argv)
 
 
