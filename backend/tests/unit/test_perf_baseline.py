@@ -186,22 +186,43 @@ def test_phase_c_canary_uses_outside_v2_queries_and_clears_inprocess_caches(monk
         return {"id": entry["id"], "ok": True, "evidence_count": 2, "is_abstention": False, "citations_valid": True}
 
     monkeypatch.setattr(r, "_run_one", fake_run_one)
-    # ensure canary queries are outside v2 ids
     v2_ids = {"P01","O01","S01","P02","P03","P04","P05","P06","P07","P08","P09","P10","O02","O03","O04","S02","S03","S04","D01","D02","D03","D04","D05","D06","P11","P12","A01","A02","A03","A04","A05","A06","A07","A08","A09","A10"}
-    for q in r.CANARY_QUERIES:
+    v2_texts = {"What is AtlasCache described as?","What is AliceLedger described as?","What is OncallRota described as?"}
+    entries = [
+        {"id":"P01","case":"public","expected_access":"allow","query":"What is AtlasCache described as?","viewer":{"owner":None,"shared":None,"admin":False}},
+        {"id":"O01","case":"owner","expected_access":"allow","query":"What is AliceLedger described as?","viewer":{"owner":"usr_alice_01","shared":None,"admin":False}},
+        {"id":"S02","case":"shared","expected_access":"allow","query":"What is OncallRota described as?","viewer":{"owner":None,"shared":"ops-oncall","admin":False}},
+    ]
+    for q in r.CANARY_QUERY_TEMPLATES:
         assert q["id"] not in v2_ids
-        assert q["query"] not in {  # spot check known v2 texts
-            "What is AtlasCache described as?",
-            "What is AliceLedger described as?",
-            "What is OncallRota described as?",
-        }
+        assert q["query"] not in v2_texts
+    resolved = r._resolve_canary_queries(entries)
+    assert resolved[0]["viewer"] == {"owner":None,"shared":None,"admin":False}
+    assert resolved[1]["viewer"]["owner"] == "usr_alice_01"
+    assert resolved[2]["viewer"]["shared"] == "ops-oncall"
 
     orch = FakeOrch()
-    res = asyncio.run(r._canary(orch, [], arm="treatment", launch="cold:1"))
+    res = asyncio.run(r._canary(orch, entries, arm="treatment", launch="cold:1"))
     assert res["ok"] is True
     assert res["canary_queries_outside_v2"] is True
+    assert res["canary_viewers_from_fixture"] is True
     assert orch.cleared == 1
     assert cleared["embed"] == 1
+    # confirm resolved viewers were actually used
+    assert res["records"][2]["viewer_used"]["shared"] == "ops-oncall"
+
+
+def test_phase_c_canary_viewer_must_come_from_fixture() -> None:
+    from app.tools import phase_c_runner as r
+    import pytest
+
+    # missing shared_allow fixture entry => must fail (no hand-typed fallback)
+    entries = [
+        {"id":"P01","case":"public","expected_access":"allow","query":"What is AtlasCache described as?","viewer":{"owner":None,"shared":None,"admin":False}},
+        {"id":"O01","case":"owner","expected_access":"allow","query":"What is AliceLedger described as?","viewer":{"owner":"usr_alice_01","shared":None,"admin":False}},
+    ]
+    with pytest.raises(ValueError, match="no fixture entry for canary case"):
+        r._resolve_canary_queries(entries)
 
 
 def test_phase_c_wrappers_do_not_change_results(monkeypatch) -> None:

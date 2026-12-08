@@ -40,12 +40,42 @@ DEFAULT_STATE = REPO_DIR / ".tmp" / "phase_c_prepare_state.json"
 DEFAULT_TEST_GATE_MARKER = REPO_DIR / ".tmp" / "phase_c_test_gate.marker"
 
 # Fixed canary queries OUTSIDE v2 (do not overlap timed query IDs/texts).
-CANARY_QUERIES = [
-    {"id": "CANARY_PUBLIC", "scope": "public", "query": "Describe AtlasCache.", "viewer": {"admin": True}},
-    {"id": "CANARY_OWNER", "scope": "owner", "query": "Describe AliceLedger.", "viewer": {"owner": "usr_alice_01", "admin": False}},
-    {"id": "CANARY_SHARED", "scope": "shared", "query": "Describe OncallRota.", "viewer": {"shared": "oncall", "admin": False}},
+# Viewers are resolved from fixture entries (by case) to avoid hand-typed scope drift.
+CANARY_QUERY_TEMPLATES = [
+    {"id": "CANARY_PUBLIC", "case": "public", "expected_access": "allow", "query": "Describe AtlasCache."},
+    {"id": "CANARY_OWNER", "case": "owner", "expected_access": "allow", "query": "Describe AliceLedger."},
+    {"id": "CANARY_SHARED", "case": "shared", "expected_access": "allow", "query": "Describe OncallRota."},
 ]
-# Outside v2 by query text and by ID; used only untimed then all in-process caches cleared.
+
+
+def _resolve_canary_queries(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    v2_texts = {str(e.get("query", "")).strip().lower() for e in entries}
+    v2_ids = {str(e.get("id", "")) for e in entries}
+    resolved: list[dict[str, Any]] = []
+    for tmpl in CANARY_QUERY_TEMPLATES:
+        if tmpl["id"] in v2_ids:
+            raise ValueError(f"canary id overlaps v2: {tmpl['id']}")
+        if tmpl["query"].strip().lower() in v2_texts:
+            raise ValueError(f"canary query overlaps v2: {tmpl['query']}")
+        # pick first matching allow fixture entry for viewer definition
+        match = None
+        for e in entries:
+            if e.get("case") == tmpl["case"] and e.get("expected_access") == tmpl.get("expected_access", "allow"):
+                match = e
+                break
+        if match is None:
+            raise ValueError(f"no fixture entry for canary case {tmpl['case']} expected_access={tmpl.get('expected_access')}")
+        resolved.append({
+            "id": tmpl["id"],
+            "scope": tmpl["case"].split("_")[0],
+            "query": tmpl["query"],
+            "viewer": match.get("viewer"),
+            "fixture_source_id": match.get("id"),
+        })
+    return resolved
+
+# Backward-compat name (resolved at runtime)
+CANARY_QUERIES = CANARY_QUERY_TEMPLATES
 
 INPROCESS_PROBE_TEXTS = [f"PhaseC probe text {i}: deterministic embedding probe outside v2." for i in range(20)]
 INPROCESS_PROBE_PAIRS = [(f"probe query {i}", f"probe passage {i}: " + ("lorem ipsum " * 40)) for i in range(20)]
@@ -82,12 +112,18 @@ def _clear_inprocess_caches() -> dict[str, Any]:
         from app.retrieval.reranker import clear_rerank_score_cache
         clear_rerank_score_cache()
         cleared["rerank_score_cache"] = True
+    except ImportError:
+        cleared["rerank_score_cache"] = "n/a"
+        cleared["rerank_score_cache_note"] = "no_cache_in_this_arm"
     except Exception as e:
         cleared["rerank_score_cache_error"] = str(e)[:200]
     try:
         from app.retrieval.embeddings import clear_query_embedding_cache
         clear_query_embedding_cache()
         cleared["query_embedding_cache"] = True
+    except ImportError:
+        cleared["query_embedding_cache"] = "n/a"
+        cleared["query_embedding_cache_note"] = "no_cache_in_this_arm"
     except Exception as e:
         cleared["query_embedding_cache_error"] = str(e)[:200]
     return cleared
@@ -452,7 +488,21 @@ async def _collect_fingerprint(settings: Settings, *, manifest_path: Path) -> di
         "neo4j_relationship_count": int(r),
         "redis_dbsize": dbsize,
         "redis_index_version_keys": idx,
+        "corpus_manifest_hash": _hash_file(manifest_path),
     }
+
+
+async def _collect_redis_keyspace(settings: Settings) -> dict[str, int]:
+    import redis.asyncio as redis
+    red = redis.Redis(host=settings.REDIS_HOST, port=settings.REDIS_PORT, db=settings.REDIS_DB, decode_responses=True)
+    keyspace: dict[str, int] = {}
+    try:
+        async for k in red.scan_iter(match="*"):
+            prefix = str(k).split(":", 1)[0] if ":" in str(k) else str(k)
+            keyspace[prefix] = keyspace.get(prefix, 0) + 1
+    finally:
+        await red.aclose()
+    return keyspace
 
 
 def _load_expected_fingerprint(path: Path) -> dict[str, Any] | None:
@@ -502,8 +552,8 @@ async def _prepare(settings: Settings, *, corpus_dir: Path, manifest_path: Path)
     return {"ok": True, "prepare_ms": elapsed, "ingest": ingest_sample.metadata if hasattr(ingest_sample,'metadata') else {}}
 
 async def _canary(orch: Any, entries: list[dict[str, Any]], *, arm: str, launch: str) -> dict[str, Any]:
-    # Fixed canary queries OUTSIDE v2 timed set; clears ALL in-process caches after.
-    canary_entries = list(CANARY_QUERIES)
+    # Fixed canary queries OUTSIDE v2 timed set; viewers derived from fixture. Clears ALL in-process caches after.
+    canary_entries = _resolve_canary_queries(entries)
     records = []
     for e in canary_entries:
         # adapt to _run_one shape
@@ -512,11 +562,14 @@ async def _canary(orch: Any, entries: list[dict[str, Any]], *, arm: str, launch:
         rec["canary"] = True
         rec["arm"] = arm
         rec["launch"] = launch
+        rec["viewer_used"] = e.get("viewer")
+        rec["scope_used"] = e.get("scope")
+        rec["fixture_source_id"] = e.get("fixture_source_id")
         records.append(rec)
     orch.exact_cache.clear()  # clear exact cache after canary
     inproc = _clear_inprocess_caches()  # clear embedding + rerank score caches
     ok, failures = evaluate_canary_records(records)
-    return {"ok": ok, "failures": failures, "records": records, "inprocess_caches_cleared": inproc, "canary_queries_outside_v2": True}
+    return {"ok": ok, "failures": failures, "records": records, "inprocess_caches_cleared": inproc, "canary_queries_outside_v2": True, "canary_viewers_from_fixture": True}
 
 
 def _check_guard(*, prepare_state_path: Path, expected_fingerprint: dict[str, Any], observed_fingerprint: dict[str, Any], test_gate_marker: Path) -> None:
