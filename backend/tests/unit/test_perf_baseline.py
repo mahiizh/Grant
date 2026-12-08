@@ -204,6 +204,61 @@ def test_phase_c_canary_uses_outside_v2_queries_and_clears_inprocess_caches(monk
     assert cleared["embed"] == 1
 
 
+def test_phase_c_wrappers_do_not_change_results(monkeypatch) -> None:
+    # Failing-first intent: wrapping must be observational and must not alter outputs.
+    from app.tools import phase_c_runner as r
+    from app.retrieval import hybrid as hybrid_mod
+
+    class FakeReranker:
+        def predict(self, pairs):
+            return [0.1 * (i + 1) for i, _ in enumerate(pairs)]
+
+    class FakeDense:
+        def search(self, query, k=5):
+            return [{'chunk_id': 'c1', 'score': 0.9, 'text': 't1'}, {'chunk_id': 'c2', 'score': 0.8, 'text': 't2'}]
+
+    class FakeSparse:
+        def search(self, query, k=5):
+            return [{'chunk_id': 'c2', 'score': 2.0, 'text': 't2'}, {'chunk_id': 'c3', 'score': 1.0, 'text': 't3'}]
+
+    class FakeRetriever:
+        dense = FakeDense()
+        sparse = FakeSparse()
+
+    class FakeOrch:
+        retriever = FakeRetriever()
+
+    monkeypatch.setattr(hybrid_mod, 'reciprocal_rank_fusion', lambda *a, **k: [{'chunk_id': 'c2', 'score': 0.03}, {'chunk_id': 'c1', 'score': 0.02}])
+
+    dense_out = FakeOrch.retriever.dense.search('q')
+    sparse_out = FakeOrch.retriever.sparse.search('q')
+    fused_out = hybrid_mod.reciprocal_rank_fusion([], [])
+    rerank_out = FakeReranker().predict([('q', 'p1'), ('q', 'p2')])
+
+    rec = r._StageRecorder()
+    fake_models = type('M', (), {'reranker': FakeReranker()})()
+    monkeypatch.setattr('app.runtime.get_models', lambda: fake_models)
+    info = r._install_wrappers(FakeOrch(), rec)
+    assert info.get('installed') is True
+    dense_out2 = FakeOrch.retriever.dense.search('q')
+    sparse_out2 = FakeOrch.retriever.sparse.search('q')
+    fused_out2 = hybrid_mod.reciprocal_rank_fusion([], [])
+    rerank_out2 = fake_models.reranker.predict([('q', 'p1'), ('q', 'p2')])
+
+    assert dense_out2 == dense_out
+    assert sparse_out2 == sparse_out
+    assert fused_out2 == fused_out
+    assert rerank_out2 == rerank_out
+    stages = [e['stage'] for e in rec.events]
+    assert 'dense_search' in stages
+    assert 'sparse_search' in stages
+    assert 'rrf_fusion' in stages
+    assert 'rerank_predict' in stages
+    # wrapper captured IDs/scores without mutation
+    dense_ev = next(e for e in rec.events if e['stage'] == 'dense_search')
+    assert dense_ev['result_ids'] == ['c1', 'c2']
+
+
 def test_phase_c_guard_rejects_stale_prepare() -> None:
     from app.evaluation.perf_baseline import evaluate_phase_c_guard
 

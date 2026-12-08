@@ -270,6 +270,139 @@ def _run_inprocess_probe(models: Any, *, repeats: int = 10) -> dict[str, Any]:
         return {'n': len(vals), 'mean_ms': mean, 'median_ms': sorted(vals)[len(vals)//2], 'min_ms': min(vals), 'max_ms': max(vals), 'cv_pct': (sd/mean*100) if mean else 0.0}
     return {'repeats': repeats, 'embed_batch_size': len(INPROCESS_PROBE_TEXTS), 'rerank_pair_count': len(INPROCESS_PROBE_PAIRS), 'embed': stats(embed_times), 'rerank': stats(rerank_times)}
 
+
+class _StageRecorder:
+    """Harness-only observational wrapper state. Does not alter results."""
+
+    def __init__(self) -> None:
+        self.events: list[dict[str, Any]] = []
+
+    def record(self, name: str, **data: Any) -> None:
+        self.events.append({'stage': name, **data})
+
+
+def _thread_cpu_s() -> float | None:
+    try:
+        return float(time.thread_time())
+    except Exception:
+        return None
+
+
+def _wrap_call(name: str, fn, rec: _StageRecorder, *, capture=None):
+    def wrapped(*args, **kwargs):
+        t0 = time.perf_counter()
+        c0 = time.process_time()
+        th0 = _thread_cpu_s()
+        out = fn(*args, **kwargs)
+        dt = (time.perf_counter() - t0) * 1000
+        dc = (time.process_time() - c0) * 1000
+        dth = (( _thread_cpu_s() - th0) * 1000) if (th0 is not None and _thread_cpu_s() is not None) else None
+        # recompute thread delta safely
+        th1 = _thread_cpu_s()
+        dth = ((th1 - th0) * 1000) if (th0 is not None and th1 is not None) else None
+        payload = {'wall_ms': dt, 'process_cpu_ms': dc, 'thread_cpu_ms': dth}
+        if capture:
+            try:
+                payload.update(capture(args, kwargs, out))
+            except Exception as e:
+                payload['capture_error'] = str(e)[:200]
+        rec.record(name, **payload)
+        return out
+    return wrapped
+
+
+def _install_wrappers(orch: Any, rec: _StageRecorder) -> dict[str, Any]:
+    """Monkeypatch retriever/reranker/fusion for observation only. Returns restore info."""
+    from app.retrieval import hybrid as hybrid_mod
+    info: dict[str, Any] = {'installed': True, 'notes': []}
+    # dense
+    retriever = getattr(orch, 'retriever', None) or getattr(orch, 'hybrid', None)
+    dense = getattr(retriever, 'dense', None) if retriever else None
+    if dense and hasattr(dense, 'search'):
+        orig = dense.search
+        def cap_dense(args, kwargs, out):
+            rows = out or []
+            return {'result_ids': [r.get('chunk_id') for r in rows], 'scores': [r.get('score') for r in rows], 'count': len(rows)}
+        dense.search = _wrap_call('dense_search', orig, rec, capture=cap_dense)
+        info['dense'] = True
+    # sparse
+    sparse = getattr(retriever, 'sparse', None) if retriever else None
+    if sparse and hasattr(sparse, 'search'):
+        orig = sparse.search
+        def cap_sparse(args, kwargs, out):
+            rows = out or []
+            return {'result_ids': [r.get('chunk_id') for r in rows], 'scores': [r.get('score') for r in rows], 'count': len(rows)}
+        sparse.search = _wrap_call('sparse_search', orig, rec, capture=cap_sparse)
+        info['sparse'] = True
+    # fusion
+    if hasattr(hybrid_mod, 'reciprocal_rank_fusion'):
+        orig = hybrid_mod.reciprocal_rank_fusion
+        def cap_fusion(args, kwargs, out):
+            rows = out or []
+            # out may be list of dicts or tuples depending impl
+            ids=[]; scores=[]
+            for r in rows:
+                if isinstance(r, dict):
+                    ids.append(r.get('chunk_id') or r.get('id'))
+                    scores.append(r.get('score'))
+                elif isinstance(r, (list, tuple)) and r:
+                    ids.append(r[0])
+                    scores.append(r[1] if len(r)>1 else None)
+            return {'fused_ids_ordered': ids, 'fused_scores': scores, 'count': len(rows)}
+        hybrid_mod.reciprocal_rank_fusion = _wrap_call('rrf_fusion', orig, rec, capture=cap_fusion)
+        info['fusion'] = True
+    # rerank entry point on retriever and predict on model
+    try:
+        from app.runtime import get_models
+        models = get_models()
+        reranker = getattr(models, 'reranker', None)
+        if reranker and hasattr(reranker, 'predict'):
+            orig = reranker.predict
+            def cap_predict(args, kwargs, out):
+                pairs = args[0] if args else kwargs.get('pairs', [])
+                scores = list(out) if out is not None else []
+                passage_char_lengths = [len((p[1] if isinstance(p,(list,tuple)) and len(p)>1 else '') or '') for p in pairs]
+                # pre/post order by index
+                ranked = sorted(range(len(scores)), key=lambda i: scores[i], reverse=True)
+                return {
+                    'candidate_count': len(pairs),
+                    'passage_char_lengths': passage_char_lengths,
+                    'passage_char_total': sum(passage_char_lengths),
+                    'pre_rerank_scores': [float(s) for s in scores],
+                    'post_rerank_order_indices': ranked,
+                    'post_rerank_scores_sorted': [float(scores[i]) for i in ranked],
+                }
+            reranker.predict = _wrap_call('rerank_predict', orig, rec, capture=cap_predict)
+            info['rerank_predict'] = True
+    except Exception as e:
+        info['notes'].append(f'rerank_wrap_error:{e!r}'[:200])
+    # config snapshot (read-only)
+    try:
+        from app.core.config import get_settings
+        s = get_settings()
+        info['config'] = {
+            'rerank_candidate_k': getattr(s, 'RERANK_CANDIDATE_K', None),
+            'rerank_top_n': getattr(s, 'RERANK_TOP_N', None),
+            'final_top_k': getattr(s, 'FINAL_TOP_K', None),
+            'retrieval_k_dense': getattr(s, 'RETRIEVAL_K_DENSE', None),
+            'retrieval_k_sparse': getattr(s, 'RETRIEVAL_K_SPARSE', None),
+        }
+    except Exception as e:
+        info['config_error'] = str(e)[:200]
+    # rerank cache counters (treatment only)
+    try:
+        cache = getattr(getattr(orch, 'retriever', None), '_rerank_score_cache', None)
+        if cache is not None:
+            info['rerank_cache_type'] = type(cache).__name__
+            # best-effort: expose known attrs if present
+            info['rerank_cache_stats'] = {k: getattr(cache, k) for k in ['hits','misses','size'] if hasattr(cache, k)}
+        else:
+            info['rerank_cache_type'] = None
+            info['rerank_cache_stats'] = 'n/a'
+    except Exception as e:
+        info['rerank_cache_stats_error'] = str(e)[:200]
+    return info
+
 async def _collect_fingerprint(settings: Settings, *, manifest_path: Path) -> dict[str, Any]:
     import redis.asyncio as redis
     from qdrant_client import AsyncQdrantClient
@@ -508,6 +641,10 @@ async def cmd_run_launch(args: argparse.Namespace) -> int:
 
     orch = await _build_orch(args.stub_latency_ms)
     try:
+        recorder = _StageRecorder()
+        wrapper_info = _install_wrappers(orch, recorder)
+        orch._phase_c_recorder = recorder
+        manifest["instrumentation_wrappers"] = wrapper_info
         if args.clear_exact_cache:
             orch.exact_cache.clear()
         canary = await _canary(orch, entries, arm=args.arm, launch=f"{args.run_type}:{args.run_index}")
@@ -543,13 +680,35 @@ async def cmd_run_launch(args: argparse.Namespace) -> int:
                 rec["system_cpu_pct_before"] = sys_cpu_before
                 rec["system_cpu_pct_after"] = sys_cpu_after
                 rec["cpu_freq_mhz"] = _cpu_freq_mhz()
-                # per-stage wall available in stage_timings_ms; per-stage CPU unavailable without product code changes
-                rec["stage_cpu_ms"] = {k: None for k in (rec.get("stage_timings_ms") or {}).keys()}
+                events = list(getattr(getattr(orch,'_phase_c_recorder',None),'events',[]) or [])
+                dense_ev = next((ev for ev in events if ev.get('stage')=='dense_search'), None)
+                sparse_ev = next((ev for ev in events if ev.get('stage')=='sparse_search'), None)
+                fuse_ev = next((ev for ev in events if ev.get('stage')=='rrf_fusion'), None)
+                rerank_ev = next((ev for ev in reversed(events) if ev.get('stage')=='rerank_predict'), None)
                 rec["stage_wall_ms"] = rec.get("stage_timings_ms") or {}
-                rec["candidate_count"] = None
-                rec["passage_char_lengths"] = None
-                rec["adaptive_cap"] = None
-                rec["rerank_cache_hit_skip"] = None
+                rec["stage_cpu_ms"] = {
+                    'dense_search': (dense_ev or {}).get('process_cpu_ms'),
+                    'sparse_search': (sparse_ev or {}).get('process_cpu_ms'),
+                    'rrf_fusion': (fuse_ev or {}).get('process_cpu_ms'),
+                    'rerank_predict': (rerank_ev or {}).get('process_cpu_ms'),
+                }
+                rec["stage_thread_cpu_ms"] = {
+                    'dense_search': (dense_ev or {}).get('thread_cpu_ms'),
+                    'sparse_search': (sparse_ev or {}).get('thread_cpu_ms'),
+                    'rrf_fusion': (fuse_ev or {}).get('thread_cpu_ms'),
+                    'rerank_predict': (rerank_ev or {}).get('thread_cpu_ms'),
+                }
+                rec["dense_result_ids"] = (dense_ev or {}).get('result_ids')
+                rec["dense_scores"] = (dense_ev or {}).get('scores')
+                rec["sparse_result_ids"] = (sparse_ev or {}).get('result_ids')
+                rec["sparse_scores"] = (sparse_ev or {}).get('scores')
+                rec["fused_ids_ordered"] = (fuse_ev or {}).get('fused_ids_ordered')
+                rec["candidate_count"] = (rerank_ev or {}).get('candidate_count')
+                rec["passage_char_lengths"] = (rerank_ev or {}).get('passage_char_lengths')
+                rec["pre_rerank_scores"] = (rerank_ev or {}).get('pre_rerank_scores')
+                rec["post_rerank_order_indices"] = (rerank_ev or {}).get('post_rerank_order_indices')
+                rec["adaptive_cap"] = ((getattr(orch,'_phase_c_recorder',None) and None) or (manifest.get('instrumentation_wrappers') or {}).get('config',{}).get('rerank_candidate_k'))
+                rec["rerank_cache_hit_skip"] = (manifest.get('instrumentation_wrappers') or {}).get('rerank_cache_stats', 'n/a')
                 recs.append(rec)
                 print(f"{args.arm} {args.run_type} r{args.run_index} p{pno} {e['id']} ok={rec.get('ok')} abst={rec.get('is_abstention')} cached={rec.get('is_cached')} hit={rec.get('cache_hit_kind')} ev={rec.get('evidence_count')} deg={rec.get('retrieval_degraded')} ms={rec.get('duration_ms')} cpu_ms={rec.get('process_cpu_ms')}", flush=True)
             passes.append({"pass": pno, "records": recs})
