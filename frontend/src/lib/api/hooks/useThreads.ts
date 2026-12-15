@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { API_BASE_URL } from "../client";
+import { API_BASE_URL, formatApiError } from "../client";
 import { toast } from "sonner";
 
 interface CitationItem {
@@ -289,7 +289,7 @@ export async function streamSendMessage(
             }
             callbacks.onDone?.(parsed);
           } else if (eventType === "error") {
-            callbacks.onError?.(new Error(parsed.detail || "Stream failed"));
+            callbacks.onError?.(new Error(formatApiError(parsed, "Stream failed")));
             return;
           }
         } catch {

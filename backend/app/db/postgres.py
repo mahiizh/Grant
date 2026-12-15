@@ -35,14 +35,14 @@ _engine_loop: asyncio.AbstractEventLoop | None = None
 _session_factory: async_sessionmaker[AsyncSession] | None = None
 
 
-def get_engine(db_url: str | None = None) -> AsyncEngine:
+def get_engine(db_url: str | None = None, *, read_only: bool = False) -> AsyncEngine:
     global _engine, _engine_loop
     current_loop: asyncio.AbstractEventLoop | None = None
     with suppress(RuntimeError):
         current_loop = asyncio.get_running_loop()
 
     settings = get_settings()
-    if db_url is None:
+    if db_url is None and not read_only:
         assert_writable_stores(settings)
 
     if (
@@ -71,9 +71,13 @@ def get_engine(db_url: str | None = None) -> AsyncEngine:
     return _engine
 
 
-def get_session_factory(engine: AsyncEngine | None = None) -> async_sessionmaker[AsyncSession]:
+def get_session_factory(
+    engine: AsyncEngine | None = None,
+    *,
+    read_only: bool = False,
+) -> async_sessionmaker[AsyncSession]:
     global _session_factory
-    eng = engine or get_engine()
+    eng = engine or get_engine(read_only=read_only)
     if _session_factory is None or engine is not None or _session_factory.kw.get("bind") != eng:
         factory = async_sessionmaker(bind=eng, expire_on_commit=False, class_=AsyncSession)
         if engine is None:
@@ -98,14 +102,18 @@ def redacted_database_url(db_url: str | None = None) -> str:
     return make_url(db_url or get_settings().database_url).render_as_string(hide_password=True)
 
 
-async def describe_database(engine: AsyncEngine | None = None) -> dict[str, Any]:
+async def describe_database(
+    engine: AsyncEngine | None = None,
+    *,
+    read_only: bool = False,
+) -> dict[str, Any]:
     """Return the physical server identity behind the configured DATABASE_URL.
 
     This is deliberately reported by the app, the ingestion CLI and the
     reconciler so a mixed native/Docker PostgreSQL setup is visible instead of
     silently writing to a different server.
     """
-    eng = engine or get_engine()
+    eng = engine or get_engine(read_only=read_only)
     async with eng.connect() as conn:
         row = (
             (
@@ -142,13 +150,17 @@ def database_identity_lines(info: dict[str, Any]) -> tuple[str, str]:
     return url_line, server_line
 
 
-async def announce_database_identity(engine: AsyncEngine | None = None) -> dict[str, Any]:
+async def announce_database_identity(
+    engine: AsyncEngine | None = None,
+    *,
+    read_only: bool = False,
+) -> dict[str, Any]:
     """Print and log the resolved DATABASE_URL and the server that answers it.
 
     Used by the app lifespan, the ingestion CLI and the reconciler so all three
     visibly agree on which PostgreSQL server they are writing to.
     """
-    info = await describe_database(engine)
+    info = await describe_database(engine, read_only=read_only)
     url_line, server_line = database_identity_lines(info)
     print(url_line)
     print(server_line)
@@ -156,9 +168,13 @@ async def announce_database_identity(engine: AsyncEngine | None = None) -> dict[
     return info
 
 
-async def verify_schema(engine: AsyncEngine | None = None) -> None:
+async def verify_schema(
+    engine: AsyncEngine | None = None,
+    *,
+    read_only: bool = False,
+) -> None:
     """Fail fast when Alembic migrations have not been applied."""
-    eng = engine or get_engine()
+    eng = engine or get_engine(read_only=read_only)
     async with eng.connect() as conn:
         version_table = (
             await conn.execute(text("select to_regclass('public.alembic_version')"))
@@ -173,9 +189,11 @@ async def verify_schema(engine: AsyncEngine | None = None) -> None:
 @asynccontextmanager
 async def get_session(
     engine: AsyncEngine | None = None,
+    *,
+    read_only: bool = False,
 ) -> AsyncGenerator[AsyncSession, None]:
     """Context manager for managing an async database transaction."""
-    factory = get_session_factory(engine)
+    factory = get_session_factory(engine, read_only=read_only)
     async with factory() as session:
         try:
             yield session

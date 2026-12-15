@@ -30,11 +30,16 @@ const DEFAULT_STORE_HEALTH: StoreHealth = {
 };
 
 function asStoreStatus(value: unknown): StoreStatus {
-  return value === "healthy" || value === "degraded" || value === "down" ? value : "unknown";
+  if (value === "healthy" || value === "degraded" || value === "down") return value;
+  if (value === "unhealthy") return "down";
+  if (value === "warning") return "degraded";
+  return "unknown";
 }
 
 function asOutboxStatus(value: unknown): OutboxStatus {
-  return value === "healthy" || value === "lagging" ? value : "unknown";
+  if (value === "healthy" || value === "lagging") return value;
+  if (value === "warning" || value === "degraded") return "lagging";
+  return "unknown";
 }
 
 function asNumber(value: unknown): number | null {
@@ -86,7 +91,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const checkHealth = async () => {
       try {
         const res = await fetch("/api/v1/health");
-        if (!res.ok) {
+        if (!res.ok && res.status !== 503) {
           setStoreHealth(DEFAULT_STORE_HEALTH);
           return;
         }

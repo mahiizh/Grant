@@ -50,9 +50,15 @@ class Neo4jIndexer:
     live in Qdrant and chunk links in Postgres ``entity_mentions``.
     """
 
-    def __init__(self, driver: AsyncDriver | None = None) -> None:
+    def __init__(
+        self,
+        driver: AsyncDriver | None = None,
+        *,
+        read_only: bool = False,
+    ) -> None:
         settings = get_settings()
-        assert_writable_stores(settings)
+        if not read_only:
+            assert_writable_stores(settings)
         self.uri = settings.NEO4J_URI
         self.auth = (settings.NEO4J_USER, settings.NEO4J_PASSWORD)
         self.database = settings.NEO4J_DATABASE

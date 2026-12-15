@@ -27,6 +27,8 @@ class FakeExactCache:
         prompt_version: str = "v2",
         owner_user_id: str | None = None,
         answer_policy: str | None = None,
+        retrieval_mode: str | None = None,
+        use_rerank: bool = True,
     ) -> Answer | None:
         key = generate_exact_cache_key(
             query=query,
@@ -35,6 +37,8 @@ class FakeExactCache:
             prompt_version=prompt_version,
             owner_user_id=owner_user_id,
             answer_policy=answer_policy,
+            retrieval_mode=retrieval_mode,
+            use_rerank=use_rerank,
         )
         entry = self._store.get(key)
         if entry is None:
@@ -65,6 +69,8 @@ class FakeExactCache:
         ttl_seconds: int | None = None,
         owner_user_id: str | None = None,
         answer_policy: str | None = None,
+        retrieval_mode: str | None = None,
+        use_rerank: bool = True,
     ) -> str:
         if ttl_seconds is None:
             from app.cache.exact import DOCS_CACHE_TTL_SECONDS
@@ -77,6 +83,8 @@ class FakeExactCache:
             prompt_version=prompt_version,
             owner_user_id=owner_user_id,
             answer_policy=answer_policy,
+            retrieval_mode=retrieval_mode,
+            use_rerank=use_rerank,
         )
         self._store[key] = {
             "answer": answer,

@@ -193,6 +193,7 @@ class RAGOrchestrator:
             raw_q = state.get("raw_query") or state.get("query", "")
             history = state.get("thread_history", [])
             rewritten, duration_ms = await condense_query(raw_q, history, self.gateway)
+            record_stage("condense", round(duration_ms, 2))
 
             rewrite_span = {
                 "id": f"sp-{uuid.uuid4().hex[:6]}",
@@ -214,17 +215,27 @@ class RAGOrchestrator:
 
         # 1. Routing Node
         def route_node(state: RAGState) -> dict[str, Any]:
+            route_start = time.perf_counter()
             query_to_route = state.get("rewritten_query") or state["query"]
             route = classify_route(
                 query_to_route,
                 answer_policy=state.get("answer_policy", "grounded_only"),
             )
+            requested_mode = state.get("retrieval_mode")
+            if (
+                isinstance(requested_mode, str)
+                and requested_mode in {"vector", "hybrid", "graph"}
+                and route not in {"small_talk", "abstain"}
+            ):
+                route = requested_mode
+            route_ms = round((time.perf_counter() - route_start) * 1000.0, 2)
+            record_stage("route", route_ms)
             route_span = {
                 "id": f"sp-{uuid.uuid4().hex[:6]}",
                 "name": "Boundaries: evaluate query intent",
                 "service": "InlineRouter",
                 "start_ms": 10.0,
-                "duration_ms": 12.0,
+                "duration_ms": route_ms,
                 "status": "ok",
                 "meta": f"Route: {route}",
             }
@@ -262,17 +273,20 @@ class RAGOrchestrator:
 
         # 3. Cache Node
         def cache_node(state: RAGState) -> dict[str, Any]:
+            cache_start = time.perf_counter()
             spans = list(state.get("spans", []))
 
-            # A comparison run can disable the exact cache entirely:
-            # a hit would return an answer produced by a different config.
+            # A comparison run or use_cache=False bypasses the exact cache.
             if not self.cache_enabled or should_bypass_exact_cache(state):
+                record_stage("cache", round((time.perf_counter() - cache_start) * 1000.0, 2))
                 return {"is_cached": False, "spans": spans}
 
             query = state.get("rewritten_query") or state["query"]
             scope = state.get("acl_scope", ACLScope.public())
             prompt_version = state.get("prompt_version", PROMPT_VERSION)
             answer_policy = state.get("answer_policy", "grounded_only")
+            retrieval_mode = state.get("retrieval_mode")
+            use_rerank = bool(state.get("use_rerank", True))
             index_version = self.exact_cache.current_index_version(
                 state.get("owner_user_id")
             )
@@ -284,6 +298,8 @@ class RAGOrchestrator:
                 prompt_version=prompt_version,
                 owner_user_id=state.get("owner_user_id"),
                 answer_policy=answer_policy,
+                retrieval_mode=retrieval_mode,
+                use_rerank=use_rerank,
             )
             if hit is not None:
                 cached_source_kind = getattr(
@@ -310,13 +326,15 @@ class RAGOrchestrator:
                     return {"is_cached": False, "spans": spans}
 
                 cache_hit_kind = "abstention" if hit.is_abstention else "answer"
+                cache_ms = round((time.perf_counter() - cache_start) * 1000.0, 2)
+                record_stage("cache", cache_ms)
                 spans.append(
                     {
                         "id": f"sp-{uuid.uuid4().hex[:6]}",
                         "name": "Exact Cache: probe",
                         "service": "ExactCache",
                         "start_ms": 22.0,
-                        "duration_ms": 2.0,
+                        "duration_ms": cache_ms,
                         "status": "hit",
                         "meta": f"Exact match found in cache;cache_hit_kind={cache_hit_kind}",
                     }
@@ -328,18 +346,21 @@ class RAGOrchestrator:
                     "is_abstention": hit.is_abstention,
                     "cache_hit_kind": cache_hit_kind,
                     "cost_usd": 0.0,
+                    "tokens": None,
                     "citations_valid": True,
                     "source_kind": cached_source_kind,
                     "spans": spans,
                 }
 
+            cache_ms = round((time.perf_counter() - cache_start) * 1000.0, 2)
+            record_stage("cache", cache_ms)
             spans.append(
                 {
                     "id": f"sp-{uuid.uuid4().hex[:6]}",
                     "name": "Exact Cache: probe",
                     "service": "ExactCache",
                     "start_ms": 22.0,
-                    "duration_ms": 2.0,
+                    "duration_ms": cache_ms,
                     "status": "miss",
                     "meta": "Exact cache miss",
                 }
@@ -352,6 +373,8 @@ class RAGOrchestrator:
             query = state.get("rewritten_query") or state["query"]
             route = state.get("route", "vector")
             config = state.get("retrieval_config", "full")
+            requested_mode = state.get("retrieval_mode")
+            rerank_enabled = bool(state.get("use_rerank", True))
             scope = state.get("acl_scope", ACLScope.public())
             spans = list(state.get("spans", []))
 
@@ -524,7 +547,7 @@ class RAGOrchestrator:
                         query=query,
                         top_k=5,
                         filter_criteria=filter_criteria,
-                        rerank=True,
+                        rerank=rerank_enabled,
                         extra_candidates=graph_evidence,
                     )
                     retrieval_degraded = bool(
@@ -559,14 +582,51 @@ class RAGOrchestrator:
                     }
                 )
 
-            # Default to hybrid RRF search with CrossEncoder reranking
+            if config == "full" and requested_mode == "vector" and hasattr(
+                self.hybrid_retriever, "search_dense"
+            ):
+                retrieval_degraded = False
+                try:
+                    evidence = await self.hybrid_retriever.search_dense(
+                        query=query,
+                        top_k=5,
+                        filter_criteria=filter_criteria,
+                    )
+                    retrieval_degraded = bool(
+                        getattr(self.hybrid_retriever, "last_search_degraded", False)
+                    )
+                except Exception as exc:
+                    logger.warning("Dense retrieval degraded due to exception: %s", exc)
+                    retrieval_degraded = True
+                    evidence = []
+                spans.append(
+                    {
+                        "id": f"sp-{uuid.uuid4().hex[:6]}",
+                        "name": "Dense Retrieval: ANN only",
+                        "service": "DenseRetriever",
+                        "start_ms": 30.0,
+                        "duration_ms": 20.0,
+                        "status": "ok",
+                        "meta": f"Retrieved {len(evidence)} candidates;degraded={retrieval_degraded}",
+                    }
+                )
+                return done(
+                    {
+                        "evidence": evidence,
+                        "path": None,
+                        "spans": spans,
+                        "retrieval_degraded": retrieval_degraded,
+                    }
+                )
+
+            # Default to hybrid RRF search with optional CrossEncoder reranking
             retrieval_degraded = False
             try:
                 evidence = await self.hybrid_retriever.search(
                     query=query,
                     top_k=5,
                     filter_criteria=filter_criteria,
-                    rerank=True,
+                    rerank=rerank_enabled,
                 )
                 retrieval_degraded = bool(
                     getattr(self.hybrid_retriever, "last_search_degraded", False)
@@ -642,10 +702,14 @@ class RAGOrchestrator:
                         "meta": f"reason={cache_skip_reason}",
                     }
                 )
-            elif self.cache_enabled and cacheable_for_scope(
-                thread_scope=query_scope,
-                evidence=evidence,
-                owner_user_id=state.get("owner_user_id"),
+            elif (
+                self.cache_enabled
+                and bool(state.get("use_cache", True))
+                and cacheable_for_scope(
+                    thread_scope=query_scope,
+                    evidence=evidence,
+                    owner_user_id=state.get("owner_user_id"),
+                )
             ):
                 prompt_version = state.get("prompt_version", PROMPT_VERSION)
                 ans_obj = Answer(
@@ -669,6 +733,8 @@ class RAGOrchestrator:
                     ttl_seconds=ABSTENTION_CACHE_TTL_SECONDS,
                     owner_user_id=state.get("owner_user_id"),
                     answer_policy=state.get("answer_policy", "grounded_only"),
+                    retrieval_mode=state.get("retrieval_mode"),
+                    use_rerank=bool(state.get("use_rerank", True)),
                 )
             elif self.cache_enabled:
                 spans.append(
@@ -802,6 +868,7 @@ class RAGOrchestrator:
                     "is_abstention": True,
                     "citations_valid": True,
                     "cost_usd": state.get("cost_usd", 0.0) + resp.usage.cost_usd,
+                    "tokens": (state.get("tokens") or 0) + resp.usage.total_tokens,
                     "retry_count": retry_count + 1,
                     "source_kind": "docs",
                     "spans": spans,
@@ -843,6 +910,7 @@ class RAGOrchestrator:
                     "is_abstention": True,
                     "evidence": [],
                     "cost_usd": state.get("cost_usd", 0.0) + resp.usage.cost_usd,
+                    "tokens": (state.get("tokens") or 0) + resp.usage.total_tokens,
                     "citations_valid": False,
                     "retry_count": retry_count + 1,
                     "source_kind": source_kind,
@@ -879,6 +947,18 @@ class RAGOrchestrator:
                             "meta": "reason=retrieval_degraded",
                         }
                     )
+                elif not bool(state.get("use_cache", True)):
+                    spans.append(
+                        {
+                            "id": f"sp-{uuid.uuid4().hex[:6]}",
+                            "name": "Exact Cache: skip",
+                            "service": "ExactCache",
+                            "start_ms": 62.0,
+                            "duration_ms": 0.0,
+                            "status": "skip",
+                            "meta": "reason=use_cache_disabled",
+                        }
+                    )
                 elif cacheable_for_scope(
                     thread_scope=query_scope,
                     evidence=evidence,
@@ -895,6 +975,8 @@ class RAGOrchestrator:
                         prompt_version=prompt_version,
                         owner_user_id=state.get("owner_user_id"),
                         answer_policy=state.get("answer_policy", "grounded_only"),
+                        retrieval_mode=state.get("retrieval_mode"),
+                        use_rerank=bool(state.get("use_rerank", True)),
                     )
                 else:
                     spans.append(
@@ -912,6 +994,7 @@ class RAGOrchestrator:
             return {
                 "answer": resp.content,
                 "cost_usd": state.get("cost_usd", 0.0) + resp.usage.cost_usd,
+                "tokens": (state.get("tokens") or 0) + resp.usage.total_tokens,
                 "citations_valid": cit_result.is_valid,
                 "retry_count": retry_count + 1,
                 "source_kind": source_kind,
@@ -984,6 +1067,9 @@ class RAGOrchestrator:
         thread_id: str | None = None,
         thread_history: list[dict[str, Any]] | None = None,
         retrieval_config: RetrievalConfig = "full",
+        retrieval_mode: str | None = None,
+        use_cache: bool = True,
+        use_rerank: bool = True,
         retrieval_only: bool = False,
         force_regenerate: bool = False,
         owner_user_id: str | None = None,
@@ -1004,6 +1090,9 @@ class RAGOrchestrator:
                 thread_id=thread_id,
                 thread_history=thread_history,
                 retrieval_config=retrieval_config,
+                retrieval_mode=retrieval_mode,
+                use_cache=use_cache,
+                use_rerank=use_rerank,
                 retrieval_only=retrieval_only,
                 force_regenerate=force_regenerate,
                 owner_user_id=owner_user_id,
@@ -1073,6 +1162,9 @@ class RAGOrchestrator:
         thread_id: str | None = None,
         thread_history: list[dict[str, Any]] | None = None,
         retrieval_config: RetrievalConfig = "full",
+        retrieval_mode: str | None = None,
+        use_cache: bool = True,
+        use_rerank: bool = True,
         retrieval_only: bool = False,
         force_regenerate: bool = False,
         owner_user_id: str | None = None,
@@ -1098,6 +1190,9 @@ class RAGOrchestrator:
             "owner_user_id": owner_user_id,
             "is_admin": is_admin,
             "retrieval_config": retrieval_config,
+            "retrieval_mode": retrieval_mode,
+            "use_cache": use_cache,
+            "use_rerank": use_rerank,
             "retrieval_only": retrieval_only,
             "force_regenerate": force_regenerate,
             "answer_policy": policy,
@@ -1114,6 +1209,7 @@ class RAGOrchestrator:
             "citations_valid": False,
             "retry_count": 0,
             "cost_usd": 0.0,
+            "tokens": None,
             "latency_ms": 0.0,
             "start_time": start_time,
             "metadata": {},

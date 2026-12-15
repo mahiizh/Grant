@@ -133,26 +133,22 @@ export function DocumentsPage() {
     }
   }, [inFlightJob, jobStatus, refetch]);
 
-  // Handle delete execution with live per-store checklist (Item 6)
+  // Execute cascade deletion immediately and reset dialog on completion or error
   const handleExecuteDelete = () => {
     if (!deleteDoc) return;
     const target = deleteDoc;
     setDeleteDoc(null);
     setDeleteProgress({ docTitle: target.title, docId: target.id, step: 1 });
 
-    const steps = [2, 3, 4, 5];
-    steps.forEach((s, idx) => {
-      setTimeout(() => {
-        setDeleteProgress((prev) => (prev ? { ...prev, step: s } : null));
-        if (s === 5) {
-          deleteDocumentMutation.mutate(target.id, {
-            onSuccess: () => {
-              setDeleteProgress(null);
-              toast.success(`Cascade deletion complete for ${target.title}`);
-            },
-          });
-        }
-      }, (idx + 1) * 600);
+    deleteDocumentMutation.mutate(target.id, {
+      onSuccess: () => {
+        setDeleteProgress(null);
+        toast.success(`Cascade deletion complete for ${target.title}`);
+      },
+      onError: () => {
+        setDeleteProgress(null);
+        toast.error(`Failed to delete ${target.title}`);
+      },
     });
   };
 
@@ -532,40 +528,28 @@ export function DocumentsPage() {
           {deleteProgress && (
             <div className="space-y-2 pt-2 text-xs font-mono">
               {[
-                { step: 1, store: "Postgres", detail: "Purging relational document record & outbox logs" },
-                { step: 2, store: "Qdrant", detail: "Deleting 14 vector points from grant_docs collection" },
-                { step: 3, store: "Neo4j", detail: "Removing graph relationships for this document" },
-                { step: 4, store: "Redis", detail: "Bumping the owner index version to invalidate cached answers" },
+                { step: 1, store: "Postgres & Outbox", detail: "Deleting document record and staging Qdrant, Neo4j, and Redis cleanup" },
               ].map((s) => {
-                const isDone = deleteProgress.step > s.step;
                 const isCurrent = deleteProgress.step === s.step;
 
                 return (
                   <div
                     key={s.store}
                     className={`p-2.5 rounded-lg border flex items-center justify-between transition-colors ${
-                      isDone
-                        ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
-                        : isCurrent
+                      isCurrent
                         ? "border-amber-400/50 bg-amber-500/10 text-amber-300 animate-pulse"
                         : "border-zinc-800 bg-zinc-900/40 text-zinc-600"
                     }`}
                   >
                     <div className="flex items-center gap-2">
-                      {isDone ? (
-                        <CheckCircle2 className="h-4 w-4 text-emerald-400" />
-                      ) : isCurrent ? (
-                        <RotateCw className="h-3.5 w-3.5 animate-spin text-amber-400" />
-                      ) : (
-                        <span className="h-2 w-2 rounded-full bg-zinc-700" />
-                      )}
+                      <RotateCw className="h-3.5 w-3.5 animate-spin text-amber-400" />
                       <div>
                         <div className="font-semibold text-zinc-200">{s.store}</div>
                         <div className="text-[10px] opacity-80">{s.detail}</div>
                       </div>
                     </div>
                     <Badge variant="outline" className="text-[9px]">
-                      {isDone ? "PURGED" : isCurrent ? "SYNCING..." : "PENDING"}
+                      DELETING...
                     </Badge>
                   </div>
                 );

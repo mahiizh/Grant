@@ -385,3 +385,40 @@ def test_fastapi_query_endpoint() -> None:
     assert len(data["evidence"]) > 0
     assert data["cost_usd"] >= 0.0
     assert data["latency_ms"] >= 0.0
+
+
+@pytest.mark.anyio
+async def test_orchestrator_honors_use_cache_retrieval_mode_and_use_rerank() -> None:
+    """Item 1: exact cache bypasses use_cache=False and separates retrieval_mode/use_rerank keys."""
+    orchestrator = build_test_orchestrator()
+    rerank_flags: list[bool] = []
+    original_search = orchestrator.hybrid_retriever.search
+
+    async def tracking_search(**kwargs: Any) -> Any:
+        rerank_flags.append(bool(kwargs.get("rerank", True)))
+        return await original_search(**kwargs)
+
+    orchestrator.hybrid_retriever.search = tracking_search  # type: ignore[method-assign]
+    query = "Which database acts as the single source of truth?"
+
+    # Warm hybrid+rerank=True
+    first = await orchestrator.run(query=query, retrieval_mode="hybrid", use_cache=True, use_rerank=True)
+    assert first["is_cached"] is False
+    assert rerank_flags[-1] is True
+
+    # Identical flags hit cache
+    hit = await orchestrator.run(query=query, retrieval_mode="hybrid", use_cache=True, use_rerank=True)
+    assert hit["is_cached"] is True
+
+    # use_cache=False bypasses cache hit
+    no_cache = await orchestrator.run(query=query, retrieval_mode="hybrid", use_cache=False, use_rerank=True)
+    assert no_cache["is_cached"] is False
+
+    # use_rerank=False misses hybrid+rerank=True cache entry and passes rerank=False
+    no_rerank = await orchestrator.run(query=query, retrieval_mode="hybrid", use_cache=True, use_rerank=False)
+    assert no_rerank["is_cached"] is False
+    assert rerank_flags[-1] is False
+
+    # Different retrieval_mode also misses hybrid entry
+    graph_mode = await orchestrator.run(query=query, retrieval_mode="graph", use_cache=True, use_rerank=True)
+    assert graph_mode["is_cached"] is False

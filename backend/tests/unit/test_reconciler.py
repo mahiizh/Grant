@@ -128,3 +128,35 @@ async def test_reconciler_entity_drift_is_report_only_without_repair(
 
 async def _async_return(value: Any) -> Any:
     return value
+
+
+@pytest.mark.anyio
+async def test_reconciler_dry_run_skips_store_guard_error_on_dev_names(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Item 9: reconciler --dry-run does not raise StoreGuardError even against dev store names."""
+    from app.core.config import Settings
+
+    dev_settings = Settings(
+        APP_ENV="development",
+        POSTGRES_DB="graphrag_lab",
+        QDRANT_COLLECTION="grant_chunks",
+        QDRANT_ENTITY_COLLECTION="grant_entities",
+        NEO4J_URI="bolt://localhost:7687",
+        REDIS_DB=0,
+    )
+    monkeypatch.setattr("app.indexing.qdrant_indexer.get_settings", lambda: dev_settings)
+    monkeypatch.setattr("app.indexing.neo4j_indexer.get_settings", lambda: dev_settings)
+    monkeypatch.setattr("app.db.postgres.get_settings", lambda: dev_settings)
+
+    # read_only=True must construct indexers/engine without StoreGuardError
+    qdrant = reconciler.QdrantIndexer(read_only=True)
+    neo4j = reconciler.Neo4jIndexer(read_only=True)
+    await qdrant.close()
+    await neo4j.close()
+
+    # And read_only=False still fails closed on dev names
+    from app.core.store_guard import StoreGuardError
+
+    with pytest.raises(StoreGuardError):
+        reconciler.Neo4jIndexer()

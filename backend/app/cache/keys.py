@@ -24,25 +24,31 @@ def generate_exact_cache_key(
     prompt_version: str = LEGACY_PROMPT_VERSION,
     owner_user_id: str | None = None,
     answer_policy: str | None = None,
+    retrieval_mode: str | None = None,
+    use_rerank: bool = True,
 ) -> str:
     """Return the exact SHA-256 key for one ACL-scoped answer.
 
     The cache is exact, not semantic: the owner, selected shared scope,
-    per-owner index version, prompt revision, answer policy, and normalized
-    question text are all key inputs.
+    per-owner index version, prompt revision, answer policy, retrieval options,
+    and normalized question text are all key inputs.
     """
     policy = answer_policy
     if policy is None and ":" in prompt_version:
         policy = prompt_version.rsplit(":", 1)[-1]
     policy = policy or "grounded_only"
-    raw = "|".join(
-        (
-            owner_user_id or "anon",
-            str(index_version),
-            prompt_version,
-            policy,
-            (acl_scope or ACLScope.public()).scope_key(),
-            normalize_query(query),
-        )
-    )
+    parts: list[str] = [
+        owner_user_id or "anon",
+        str(index_version),
+        prompt_version,
+        policy,
+        (acl_scope or ACLScope.public()).scope_key(),
+        normalize_query(query),
+    ]
+    normalized_mode = retrieval_mode.strip().lower() if isinstance(retrieval_mode, str) and retrieval_mode.strip() else None
+    if normalized_mode and normalized_mode != "auto":
+        parts.append(f"mode={normalized_mode}")
+    if not use_rerank:
+        parts.append("rerank=false")
+    raw = "|".join(parts)
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()

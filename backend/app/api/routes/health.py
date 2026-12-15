@@ -40,14 +40,27 @@ class SystemHealthResponse(BaseModel):
     outbox_lag: int = 0
 
 
+HEALTH_PROBE_TIMEOUT_SECONDS = 2.0
+
+
 async def check_postgres() -> ComponentHealth:
     start = time.perf_counter()
     try:
-        engine = get_engine()
-        async with engine.connect() as conn:
-            await conn.execute(text("SELECT 1"))
+
+        async def _probe() -> None:
+            engine = get_engine()
+            async with engine.connect() as conn:
+                await conn.execute(text("SELECT 1"))
+
+        await asyncio.wait_for(_probe(), timeout=HEALTH_PROBE_TIMEOUT_SECONDS)
         latency = round((time.perf_counter() - start) * 1000, 2)
         return ComponentHealth(status="healthy", latency_ms=latency)
+    except TimeoutError:
+        return ComponentHealth(
+            status="unhealthy",
+            latency_ms=0.0,
+            error=f"Postgres probe timed out after {HEALTH_PROBE_TIMEOUT_SECONDS}s",
+        )
     except Exception as e:
         return ComponentHealth(status="unhealthy", latency_ms=0.0, error=str(e))
 
@@ -57,7 +70,7 @@ async def check_qdrant() -> ComponentHealth:
     start = time.perf_counter()
     try:
         host = "127.0.0.1" if settings.QDRANT_HOST == "localhost" else settings.QDRANT_HOST
-        async with httpx.AsyncClient(timeout=2.0) as client:
+        async with httpx.AsyncClient(timeout=HEALTH_PROBE_TIMEOUT_SECONDS) as client:
             resp = await client.get(f"http://{host}:{settings.QDRANT_PORT}/readyz")
             if resp.status_code == 200:
                 latency = round((time.perf_counter() - start) * 1000, 2)
@@ -72,48 +85,76 @@ async def check_qdrant() -> ComponentHealth:
 async def check_neo4j() -> ComponentHealth:
     settings = get_settings()
     start = time.perf_counter()
+    driver = AsyncGraphDatabase.driver(
+        settings.NEO4J_URI,
+        auth=(settings.NEO4J_USER, settings.NEO4J_PASSWORD),
+        connection_timeout=HEALTH_PROBE_TIMEOUT_SECONDS,
+    )
     try:
-        driver = AsyncGraphDatabase.driver(
-            settings.NEO4J_URI,
-            auth=(settings.NEO4J_USER, settings.NEO4J_PASSWORD),
-        )
-        async with driver.session(database=settings.NEO4J_DATABASE) as session:
-            res = await session.run("RETURN 1 AS ping")
-            record = await res.single()
-            if not record or record["ping"] != 1:
-                return ComponentHealth(
-                    status="unhealthy", latency_ms=0.0, error="Invalid ping result"
-                )
-        await driver.close()
+
+        async def _probe() -> bool:
+            async with driver.session(database=settings.NEO4J_DATABASE) as session:
+                res = await session.run("RETURN 1 AS ping")
+                record = await res.single()
+                return bool(record and record["ping"] == 1)
+
+        ok = await asyncio.wait_for(_probe(), timeout=HEALTH_PROBE_TIMEOUT_SECONDS)
+        if not ok:
+            return ComponentHealth(
+                status="unhealthy", latency_ms=0.0, error="Invalid ping result"
+            )
         latency = round((time.perf_counter() - start) * 1000, 2)
         return ComponentHealth(status="healthy", latency_ms=latency)
+    except TimeoutError:
+        return ComponentHealth(
+            status="unhealthy",
+            latency_ms=0.0,
+            error=f"Neo4j probe timed out after {HEALTH_PROBE_TIMEOUT_SECONDS}s",
+        )
     except Exception as e:
         return ComponentHealth(status="unhealthy", latency_ms=0.0, error=str(e))
+    finally:
+        await driver.close()
 
 
 async def check_redis() -> ComponentHealth:
     settings = get_settings()
     start = time.perf_counter()
+    r = aioredis.from_url(
+        settings.redis_url,
+        socket_connect_timeout=HEALTH_PROBE_TIMEOUT_SECONDS,
+        socket_timeout=HEALTH_PROBE_TIMEOUT_SECONDS,
+    )
     try:
-        r = aioredis.from_url(settings.redis_url)
-        pong = await r.ping()
-        await r.aclose()
+        pong = await asyncio.wait_for(r.ping(), timeout=HEALTH_PROBE_TIMEOUT_SECONDS)
         if pong:
             latency = round((time.perf_counter() - start) * 1000, 2)
             return ComponentHealth(status="healthy", latency_ms=latency)
         return ComponentHealth(status="unhealthy", latency_ms=0.0, error="Ping failed")
+    except TimeoutError:
+        return ComponentHealth(
+            status="unhealthy",
+            latency_ms=0.0,
+            error=f"Redis probe timed out after {HEALTH_PROBE_TIMEOUT_SECONDS}s",
+        )
     except Exception as e:
         return ComponentHealth(status="unhealthy", latency_ms=0.0, error=str(e))
+    finally:
+        await r.aclose()
 
 
 async def get_outbox_lag() -> int:
     try:
-        async with get_session() as session:
-            stmt = select(func.count(OutboxEventRecord.event_id)).where(
-                OutboxEventRecord.status == "PENDING"
-            )
-            res = await session.execute(stmt)
-            return int(res.scalar() or 0)
+
+        async def _query() -> int:
+            async with get_session() as session:
+                stmt = select(func.count(OutboxEventRecord.event_id)).where(
+                    OutboxEventRecord.status == "PENDING"
+                )
+                res = await session.execute(stmt)
+                return int(res.scalar() or 0)
+
+        return await asyncio.wait_for(_query(), timeout=HEALTH_PROBE_TIMEOUT_SECONDS)
     except Exception:
         return 0
 

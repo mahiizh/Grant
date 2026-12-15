@@ -89,5 +89,5 @@ def cacheable_for_scope(
 
 
 def should_bypass_exact_cache(state: Mapping[str, Any]) -> bool:
-    """Regeneration probes must never replay a cached answer."""
-    return bool(state.get("force_regenerate"))
+    """Regeneration probes and ``use_cache=False`` calls must never replay cached answers."""
+    return bool(state.get("force_regenerate")) or not bool(state.get("use_cache", True))

@@ -20,9 +20,15 @@ def chunk_id_to_point_id(chunk_id: str) -> str:
 class QdrantIndexer:
     """Production Qdrant indexer managing hybrid dense (384-dim) and BM25 sparse vectors."""
 
-    def __init__(self, client: AsyncQdrantClient | None = None) -> None:
+    def __init__(
+        self,
+        client: AsyncQdrantClient | None = None,
+        *,
+        read_only: bool = False,
+    ) -> None:
         settings = get_settings()
-        assert_writable_stores(settings)
+        if not read_only:
+            assert_writable_stores(settings)
         self.collection_name = settings.QDRANT_COLLECTION
         self.client = client or AsyncQdrantClient(
             url=f"http://{settings.QDRANT_HOST}:{settings.QDRANT_PORT}",

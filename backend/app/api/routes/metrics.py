@@ -51,12 +51,14 @@ async def get_overview_metrics() -> OverviewMetricsResponse:
         cache_statuses = [value for value in cache_res.scalars().all() if value]
 
     qdrant = QdrantIndexer()
-    qdrant_points = await qdrant.count()
-
     neo4j = Neo4jIndexer()
-    entities_indexed = await neo4j.count_nodes()
-    relations_indexed = await neo4j.count_edges()
-    await neo4j.close()
+    try:
+        qdrant_points = await qdrant.count()
+        entities_indexed = await neo4j.count_nodes()
+        relations_indexed = await neo4j.count_edges()
+    finally:
+        await qdrant.close()
+        await neo4j.close()
 
     cache_hit_rate = (
         round(sum(1 for status in cache_statuses if status == "hit") / len(cache_statuses), 4)

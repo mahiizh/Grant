@@ -56,13 +56,16 @@ describe("streamSendMessage", () => {
     expect(doneContent).toBe("Alpha beta");
   });
 
-  it("surfaces backend SSE error events", async () => {
-    mockStream(['event: error\ndata: {"detail":"Ask budget exceeded"}\n\n']);
+  it("surfaces backend SSE error events with structured detail payload", async () => {
+    mockStream([
+      'event: error\ndata: {"detail":{"code":"ask_budget_exceeded","message":"The request could not be completed."}}\n\n',
+    ]);
 
     const onError = vi.fn();
     await streamSendMessage("thread-1", { content: "question" }, { onError });
 
     expect(onError).toHaveBeenCalledTimes(1);
-    expect(onError.mock.calls[0][0].message).toBe("Ask budget exceeded");
+    expect(onError.mock.calls[0][0].message).toBe("The request could not be completed.");
+    expect(onError.mock.calls[0][0].message).not.toContain("[object Object]");
   });
 });

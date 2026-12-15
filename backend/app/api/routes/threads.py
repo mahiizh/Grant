@@ -206,6 +206,76 @@ def _ensure_thread_access(thread: ThreadRecord, current_user: AuthenticatedUser)
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Thread not found")
 
 
+def _ensure_thread_owner(thread: ThreadRecord, current_user: AuthenticatedUser) -> None:
+    _ensure_thread_access(thread, current_user)
+    if not (current_user.is_admin or thread.owner_user_id == current_user.user_id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only the thread owner or an admin may modify or delete this thread",
+        )
+
+
+def _build_pipeline_stages(
+    *,
+    state: dict[str, Any],
+    rewritten: str,
+    route: str,
+    cache_status: str,
+    citation_count: int,
+    tokens: int | None,
+    retrieve_verb: str = "retrieved",
+) -> list[dict[str, Any]]:
+    """Build persisted pipeline stages using measured stage timings or None."""
+    timings: dict[str, Any] = dict(state.get("stage_timings_ms") or {})
+
+    def _ms(key: str) -> float | None:
+        raw = timings.get(key)
+        return round(float(raw), 2) if isinstance(raw, (int, float)) else None
+
+    synth_detail = (
+        f"{tokens} tokens generated"
+        if isinstance(tokens, int)
+        else "Cached or abstained (no generation)"
+    )
+    return [
+        {
+            "id": "condense",
+            "label": "Condense query",
+            "status": "completed",
+            "duration_ms": _ms("condense"),
+            "detail": f"Standalone: '{rewritten}'",
+        },
+        {
+            "id": "route",
+            "label": f"Route ({route})",
+            "status": "completed",
+            "duration_ms": _ms("route"),
+            "detail": f"Decided route: {route}",
+        },
+        {
+            "id": "cache",
+            "label": "Cache lookup",
+            "status": "completed",
+            "duration_ms": _ms("cache"),
+            "detail": f"Cache {cache_status}",
+        },
+        {
+            "id": "retrieve",
+            "label": "Retrieve evidence",
+            "status": "completed",
+            "duration_ms": _ms("retrieve"),
+            "detail": f"{citation_count} {retrieve_verb}",
+        },
+        {
+            "id": "synthesize",
+            "label": "Synthesize answer",
+            "status": "completed",
+            "duration_ms": _ms("llm"),
+            "detail": synth_detail,
+        },
+    ]
+
+
 def _to_thread_detail(thread: ThreadRecord, viewer: AuthenticatedUser) -> ThreadDetail:
     scope = _thread_acl_scope(thread)
     messages = [_to_message_item(m, viewer, scope) for m in (thread.messages or [])]
@@ -428,7 +498,7 @@ async def update_thread(
     session: AsyncSession = Depends(get_db_session),
     current_user: AuthenticatedUser = Depends(get_current_user),
 ) -> ThreadDetail:
-    """Update thread title or shared scope."""
+    """Update thread title or shared scope (owner or admin only)."""
     stmt = (
         select(ThreadRecord)
         .where(ThreadRecord.thread_id == thread_id)
@@ -438,13 +508,16 @@ async def update_thread(
     thread = result.scalar_one_or_none()
     if not thread:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Thread '{thread_id}' not found")
-    _ensure_thread_access(thread, current_user)
+    _ensure_thread_owner(thread, current_user)
 
     if req.title is not None:
         thread.title = req.title
     if req.shared_scope is not None:
-        current_user.check_scope(req.shared_scope)
-        thread.shared_scope = req.shared_scope or None
+        if req.shared_scope:
+            current_user.check_scope(req.shared_scope)
+            thread.shared_scope = req.shared_scope
+        else:
+            thread.shared_scope = None
     thread.updated_at = datetime.now(UTC)
 
     await session.flush()
@@ -457,13 +530,13 @@ async def delete_thread(
     session: AsyncSession = Depends(get_db_session),
     current_user: AuthenticatedUser = Depends(get_current_user),
 ) -> dict[str, Any]:
-    """Delete thread, cascade messages, and stage chat-graph cleanup."""
+    """Delete thread, cascade messages, and stage chat-graph cleanup (owner or admin only)."""
     stmt = select(ThreadRecord).where(ThreadRecord.thread_id == thread_id)
     result = await session.execute(stmt)
     thread = result.scalar_one_or_none()
     if not thread:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Thread '{thread_id}' not found")
-    _ensure_thread_access(thread, current_user)
+    _ensure_thread_owner(thread, current_user)
 
     OutboxService.stage_event(
         session=session,
@@ -477,6 +550,7 @@ async def delete_thread(
     )
     await session.delete(thread)
     await session.flush()
+    worker = None
     try:
         from app.indexing.outbox_worker import OutboxWorker
 
@@ -484,6 +558,11 @@ async def delete_thread(
         await worker.drain()
     except Exception:
         logger.exception("Failed to drain outbox after thread deletion for %s", thread_id)
+    finally:
+        if worker is not None:
+            await worker.qdrant.close()
+            await worker.neo4j.close()
+            await worker.entity_indexer.close()
     return {"deleted": True, "thread_id": thread_id}
 
 
@@ -598,6 +677,9 @@ async def send_message(
                             acl_scope=scope,
                             thread_id=thread_id,
                             thread_history=history,
+                            retrieval_mode=req.retrieval_mode,
+                            use_cache=req.use_cache,
+                            use_rerank=req.use_rerank,
                             owner_user_id=current_user.user_id,
                             is_admin=current_user.is_admin,
                             answer_policy=req.answer_policy,
@@ -646,9 +728,9 @@ async def send_message(
             route = state.get("route", "vector")
             is_cached = state.get("is_cached", False)
             cache_status = "hit" if is_cached else "miss"
-            latency = state.get("latency_ms", 120.0)
-            cost = state.get("cost_usd", 0.00042)
-            tokens = state.get("tokens", 312)
+            latency = state.get("latency_ms")
+            cost = state.get("cost_usd")
+            tokens = state.get("tokens")
             trace_id = state.get("trace_id", f"tr-{uuid.uuid4().hex[:8]}")
             answer = state.get("answer", "")
             raw_evidence = state.get("evidence", [])
@@ -681,43 +763,15 @@ async def send_message(
                 }
                 for ev in raw_evidence
             ]
-            stages = [
-                {
-                    "id": "condense",
-                    "label": "Condense query",
-                    "status": "completed",
-                    "duration_ms": 14.2,
-                    "detail": f"Standalone: '{rewritten}'",
-                },
-                {
-                    "id": "route",
-                    "label": f"Route ({route})",
-                    "status": "completed",
-                    "duration_ms": 9.1,
-                    "detail": f"Decided route: {route}",
-                },
-                {
-                    "id": "cache",
-                    "label": "Cache lookup",
-                    "status": "completed",
-                    "duration_ms": 4.5,
-                    "detail": f"Cache {cache_status}",
-                },
-                {
-                    "id": "retrieve",
-                    "label": "Retrieve evidence",
-                    "status": "completed",
-                    "duration_ms": 42.0,
-                    "detail": f"{len(citations)} chunks retrieved",
-                },
-                {
-                    "id": "synthesize",
-                    "label": "Synthesize answer",
-                    "status": "completed",
-                    "duration_ms": 65.0,
-                    "detail": f"{tokens} tokens generated",
-                },
-            ]
+            stages = _build_pipeline_stages(
+                state=state,
+                rewritten=rewritten,
+                route=route,
+                cache_status=cache_status,
+                citation_count=len(citations),
+                tokens=tokens if isinstance(tokens, int) else None,
+                retrieve_verb="chunks retrieved",
+            )
 
             yield f"event: rewrite\ndata: {json.dumps({'raw_query': req.content, 'rewritten_query': rewritten})}\n\n"
             yield f"event: stage\ndata: {json.dumps(stages[0])}\n\n"
@@ -809,6 +863,9 @@ async def send_message(
                 acl_scope=scope,
                 thread_id=thread_id,
                 thread_history=history,
+                retrieval_mode=req.retrieval_mode,
+                use_cache=req.use_cache,
+                use_rerank=req.use_rerank,
                 owner_user_id=current_user.user_id,
                 is_admin=current_user.is_admin,
                 answer_policy=req.answer_policy,
@@ -826,9 +883,9 @@ async def send_message(
     route = state.get("route", "vector")
     is_cached = state.get("is_cached", False)
     cache_status = "hit" if is_cached else "miss"
-    latency = state.get("latency_ms", 120.0)
-    cost = state.get("cost_usd", 0.00042)
-    tokens = state.get("tokens", 312)
+    latency = state.get("latency_ms")
+    cost = state.get("cost_usd")
+    tokens = state.get("tokens")
     trace_id = state.get("trace_id", f"tr-{uuid.uuid4().hex[:8]}")
     answer = state.get("answer", "")
     raw_evidence = state.get("evidence", [])
@@ -839,7 +896,7 @@ async def send_message(
     metadata = _thread_answer_metadata(
         state, thread_scope=scope, owner_user_id=current_user.user_id
     )
-    answer_verified = source_kind in {"docs", "web"} and bool(raw_evidence)
+    answer_verified = source_kind == "docs" and bool(raw_evidence)
     answer_source_doc = next(
         (str(getattr(ev, "doc_id")) for ev in raw_evidence if getattr(ev, "doc_id", None)),
         None,
@@ -857,43 +914,15 @@ async def send_message(
         }
         for ev in raw_evidence
     ]
-    stages = [
-        {
-            "id": "condense",
-            "label": "Condense query",
-            "status": "completed",
-            "duration_ms": 14.2,
-            "detail": f"Standalone: '{rewritten}'",
-        },
-        {
-            "id": "route",
-            "label": f"Route ({route})",
-            "status": "completed",
-            "duration_ms": 9.1,
-            "detail": f"Decided route: {route}",
-        },
-        {
-            "id": "cache",
-            "label": "Cache lookup",
-            "status": "completed",
-            "duration_ms": 4.5,
-            "detail": f"Cache {cache_status}",
-        },
-        {
-            "id": "retrieve",
-            "label": "Retrieve evidence",
-            "status": "completed",
-            "duration_ms": 42.0,
-            "detail": f"{len(citations)} candidates retrieved",
-        },
-        {
-            "id": "synthesize",
-            "label": "Synthesize answer",
-            "status": "completed",
-            "duration_ms": 65.0,
-            "detail": f"{tokens} tokens generated",
-        },
-    ]
+    stages = _build_pipeline_stages(
+        state=state,
+        rewritten=rewritten,
+        route=route,
+        cache_status=cache_status,
+        citation_count=len(citations),
+        tokens=tokens if isinstance(tokens, int) else None,
+        retrieve_verb="candidates retrieved",
+    )
 
     asst_msg_id = f"msg-{uuid.uuid4().hex[:8]}"
     asst_record = MessageRecord(

@@ -29,13 +29,13 @@ def _print_counts(label: str, counts: dict[str, int]) -> None:
     )
 
 
-async def _fetch_postgres() -> tuple[
+async def _fetch_postgres(*, read_only: bool = False) -> tuple[
     dict[str, dict[str, Any]],
     dict[str, set[str]],
     set[str],
 ]:
     """Return per-document snapshots, doc→entity sets, and all entity ids."""
-    async with get_session() as session:
+    async with get_session(read_only=read_only) as session:
         records = list(
             (
                 await session.execute(
@@ -121,8 +121,12 @@ async def run_reconciliation(repair: bool = False, dry_run: bool = False) -> int
     if dry_run:
         print("Mode: DRY RUN (no writes)")
 
-    await announce_database_identity()
-    await verify_schema()
+    if dry_run:
+        await announce_database_identity(read_only=True)
+        await verify_schema(read_only=True)
+    else:
+        await announce_database_identity()
+        await verify_schema()
 
     if not dry_run:
         # Keep the outbox bounded and free of duplicate pending work.
@@ -135,7 +139,9 @@ async def run_reconciliation(repair: bool = False, dry_run: bool = False) -> int
             f"{outbox_stats['pending_remaining']} pending remain"
         )
 
-    documents, pg_doc_entities, pg_entity_ids = await _fetch_postgres()
+    documents, pg_doc_entities, pg_entity_ids = (
+        await _fetch_postgres(read_only=True) if dry_run else await _fetch_postgres()
+    )
     _print_counts(
         "PostgreSQL (source of truth)",
         {
@@ -146,9 +152,14 @@ async def run_reconciliation(repair: bool = False, dry_run: bool = False) -> int
         },
     )
 
-    qdrant = QdrantIndexer()
-    entity_index = EntityVectorIndex()
-    neo4j = Neo4jIndexer()
+    if dry_run:
+        qdrant = QdrantIndexer(read_only=True)
+        entity_index = EntityVectorIndex()
+        neo4j = Neo4jIndexer(read_only=True)
+    else:
+        qdrant = QdrantIndexer()
+        entity_index = EntityVectorIndex()
+        neo4j = Neo4jIndexer()
     try:
         if not dry_run:
             # History writes are visible in Postgres immediately while downstream

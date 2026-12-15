@@ -36,6 +36,9 @@ class RAGState(TypedDict, total=False):
     is_admin: bool
     prompt_version: str
     retrieval_config: RetrievalConfig
+    retrieval_mode: str | None
+    use_cache: bool
+    use_rerank: bool
     answer_policy: AnswerPolicy
     source_kind: AnswerSourceKind
     # Retrieval-only evals skip answer generation; multi-turn rewrites still run.
@@ -54,6 +57,7 @@ class RAGState(TypedDict, total=False):
     citations_valid: bool
     retry_count: int
     cost_usd: float
+    tokens: int | None
     latency_ms: float
     retrieval_latency_ms: float
     stage_timings_ms: dict[str, float]

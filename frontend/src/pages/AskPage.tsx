@@ -522,44 +522,85 @@ export function AskPage() {
     toast.success("Answer copied to clipboard");
   };
 
-  // Render paragraphs with interactive [1], [2], [3] citation pills
+  // Render paragraphs with interactive [1] or [chk_...] chunk-ID citation pills
   const renderFormattedAnswer = (text: string, currentCitations: any[]) => {
     const paragraphs = text.split("\n\n");
+    const resolveCitationTokens = (
+      inner: string
+    ): Array<{ indexNum: number; label: string; chunk: any | undefined }> => {
+      const tokens = inner
+        .split(/[,\s]+/)
+        .map((t) => t.trim())
+        .filter(Boolean);
+      const resolved: Array<{ indexNum: number; label: string; chunk: any | undefined }> = [];
+      for (const tok of tokens) {
+        if (/^\d+$/.test(tok)) {
+          const num = parseInt(tok, 10);
+          const chunk =
+            currentCitations && currentCitations[num - 1]
+              ? currentCitations[num - 1]
+              : undefined;
+          resolved.push({ indexNum: num, label: String(num), chunk });
+          continue;
+        }
+        const matchIdx = (currentCitations || []).findIndex(
+          (c) => c?.chunk_id === tok || c?.chunkId === tok
+        );
+        if (matchIdx >= 0) {
+          resolved.push({
+            indexNum: matchIdx + 1,
+            label: String(matchIdx + 1),
+            chunk: currentCitations[matchIdx],
+          });
+        } else if (/^(?:chk|chunk)_[A-Za-z0-9_.:-]+$/i.test(tok)) {
+          resolved.push({
+            indexNum: 1,
+            label: tok,
+            chunk: currentCitations?.[0],
+          });
+        }
+      }
+      return resolved;
+    };
+
     return paragraphs.map((para, pIdx) => {
-      const parts = para.split(/(\[\d+\])/g);
+      const parts = para.split(/(\[[^\]]+\])/g);
       return (
         <p key={pIdx}>
           {parts.map((part, idx) => {
-            const match = part.match(/\[(\d+)\]/);
-            if (match) {
-              const chunkNum = parseInt(match[1], 10);
-              const chunk =
-                currentCitations && currentCitations[chunkNum - 1]
-                  ? currentCitations[chunkNum - 1]
-                  : currentCitations?.[0];
+            const bracket = part.match(/^\[([^\]]+)\]$/);
+            const pills = bracket ? resolveCitationTokens(bracket[1]) : [];
+            if (pills.length > 0) {
               return (
-                <Tooltip key={idx}>
-                  <TooltipTrigger asChild>
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setSelectedChunkId(chunkNum);
-                      }}
-                      className="inline-flex items-center justify-center h-4 w-4 rounded-sm bg-amber-500/20 text-amber-300 font-mono text-[10px] font-semibold border border-amber-500/40 hover:bg-amber-500 hover:text-zinc-950 transition-colors mx-0.5 cursor-pointer align-baseline"
-                    >
-                      {chunkNum}
-                    </button>
-                  </TooltipTrigger>
-                  <TooltipContent className="max-w-xs bg-zinc-900 border-zinc-800 text-xs p-2.5">
-                    <div className="font-mono text-[10px] text-amber-400 mb-1">
-                      {chunk?.doc_id || chunk?.file || `Citation #${chunkNum}`} (Sim:{" "}
-                      {chunk?.score?.toFixed?.(3) || "0.94"})
-                    </div>
-                    <div className="text-zinc-300 text-[11px] leading-relaxed line-clamp-3">
-                      "{chunk?.text || chunk?.snippet || "Evidence passage supporting claim"}"
-                    </div>
-                  </TooltipContent>
-                </Tooltip>
+                <span key={idx} className="inline-flex items-center gap-0.5 mx-0.5 align-baseline">
+                  {pills.map((pill, pillIdx) => (
+                    <Tooltip key={`${idx}-${pillIdx}`}>
+                      <TooltipTrigger asChild>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSelectedChunkId(pill.indexNum);
+                          }}
+                          className="inline-flex items-center justify-center min-w-4 h-4 px-1 rounded-sm bg-amber-500/20 text-amber-300 font-mono text-[10px] font-semibold border border-amber-500/40 hover:bg-amber-500 hover:text-zinc-950 transition-colors cursor-pointer align-baseline"
+                        >
+                          {pill.label}
+                        </button>
+                      </TooltipTrigger>
+                      <TooltipContent className="max-w-xs bg-zinc-900 border-zinc-800 text-xs p-2.5">
+                        <div className="font-mono text-[10px] text-amber-400 mb-1">
+                          {pill.chunk?.doc_id || pill.chunk?.file || pill.chunk?.chunk_id || `Citation #${pill.indexNum}`}
+                          {typeof pill.chunk?.score === "number"
+                            ? ` (Sim: ${pill.chunk.score.toFixed(3)})`
+                            : ""}
+                        </div>
+                        <div className="text-zinc-300 text-[11px] leading-relaxed line-clamp-3">
+                          "{pill.chunk?.text || pill.chunk?.snippet || "Evidence passage supporting claim"}"
+                        </div>
+                      </TooltipContent>
+                    </Tooltip>
+                  ))}
+                </span>
               );
             }
             return <span key={idx}>{part}</span>;

@@ -338,3 +338,171 @@ async def test_unverified_answer_is_not_staged_as_graph_facts(
         event.event_type == OutboxEventType.CHAT_GRAPH_UPSERTED.value
         for event in outbox_events
     )
+
+
+@pytest.mark.anyio
+async def test_send_message_forwards_retrieval_flags_and_measured_stage_timings(
+    client: AsyncClient,
+    test_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Items 1 & 3: streaming & non-streaming forward mode/cache/rerank and never emit 312/hardcoded stage durations."""
+    from contextlib import asynccontextmanager
+
+    from app.api.routes import threads as threads_route
+
+    @asynccontextmanager
+    async def override_get_session():  # type: ignore[no-untyped-def]
+        yield test_session
+
+    monkeypatch.setattr(threads_route, "get_session", override_get_session)
+
+    orchestrator = query_route.get_orchestrator()
+    captured_calls: list[dict[str, Any]] = []
+    original_run = orchestrator.run
+
+    async def spy_run(**kwargs: Any) -> dict[str, Any]:
+        captured_calls.append(dict(kwargs))
+        state = dict(await original_run(**kwargs))
+        # Simulate cached turn with no LLM tokens and partial stage timings.
+        state.update(
+            {
+                "is_cached": True,
+                "tokens": None,
+                "stage_timings_ms": {"cache": 1.25},
+                "latency_ms": 2.5,
+                "cost_usd": 0.0,
+            }
+        )
+        return state
+
+    monkeypatch.setattr(orchestrator, "run", spy_run)
+
+    created = await client.post("/api/v1/threads", json={"title": "Forwarding test"})
+    assert created.status_code == 201
+    thread_id = created.json()["thread_id"]
+
+    # Non-streaming
+    res = await client.post(
+        f"/api/v1/threads/{thread_id}/messages",
+        json={
+            "content": "What does PostgreSQL store?",
+            "retrieval_mode": "graph",
+            "use_cache": False,
+            "use_rerank": False,
+        },
+    )
+    assert res.status_code == 200
+    msg = res.json()
+    assert msg["tokens"] is None
+    stages = {s["id"]: s["duration_ms"] for s in msg["pipeline_stages"]}
+    assert stages["cache"] == 1.25
+    assert stages["condense"] is None
+    assert stages["synthesize"] is None
+    assert captured_calls[0]["retrieval_mode"] == "graph"
+    assert captured_calls[0]["use_cache"] is False
+    assert captured_calls[0]["use_rerank"] is False
+
+    # Streaming SSE
+    stream_res = await client.post(
+        f"/api/v1/threads/{thread_id}/messages?stream=true",
+        json={
+            "content": "What does Qdrant store?",
+            "retrieval_mode": "vector",
+            "use_cache": True,
+            "use_rerank": False,
+        },
+    )
+    assert stream_res.status_code == 200
+    assert captured_calls[1]["retrieval_mode"] == "vector"
+    assert captured_calls[1]["use_cache"] is True
+    assert captured_calls[1]["use_rerank"] is False
+    assert '"tokens": null' in stream_res.text
+
+
+@pytest.mark.anyio
+async def test_thread_update_and_delete_restricted_to_owner_and_unshare_allows_empty_string(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Item 7: shared members cannot PATCH/DELETE owner's thread (403); owner can unshare via empty string."""
+    monkeypatch.setitem(
+        get_settings().DEV_USERS,
+        "carol",
+        {
+            "user_id": "usr_carol_06",
+            "name": "Carol Shared Member",
+            "shared_scopes": [SHARED_SCOPE],
+        },
+    )
+    created = await client.post(
+        "/api/v1/threads",
+        headers={"X-Dev-User": "bob"},
+        json={"title": "Bob shared thread", "shared_scope": SHARED_SCOPE},
+    )
+    assert created.status_code == 201
+    thread_id = created.json()["thread_id"]
+
+    # Shared member (carol) can read, but gets 403 Forbidden on PATCH and DELETE
+    assert (
+        await client.get(f"/api/v1/threads/{thread_id}", headers={"X-Dev-User": "carol"})
+    ).status_code == 200
+
+    res_patch = await client.patch(
+        f"/api/v1/threads/{thread_id}",
+        headers={"X-Dev-User": "carol"},
+        json={"title": "Hijacked title"},
+    )
+    assert res_patch.status_code == 403
+
+    res_del = await client.delete(
+        f"/api/v1/threads/{thread_id}",
+        headers={"X-Dev-User": "carol"},
+    )
+    assert res_del.status_code == 403
+
+    # Owner can unshare with shared_scope == "" without check_scope("") raising 403
+    unshare = await client.patch(
+        f"/api/v1/threads/{thread_id}",
+        headers={"X-Dev-User": "bob"},
+        json={"shared_scope": ""},
+    )
+    assert unshare.status_code == 200
+    assert unshare.json()["shared_scope"] is None
+
+
+@pytest.mark.anyio
+async def test_delete_thread_closes_outbox_worker_clients(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Item 8: delete_thread closes worker qdrant, neo4j, and entity_indexer clients."""
+    import app.indexing.outbox_worker as worker_mod
+
+    closed: list[str] = []
+
+    class RecordingClient:
+        def __init__(self, name: str) -> None:
+            self._name = name
+
+        async def close(self) -> None:
+            closed.append(self._name)
+
+    class StubWorker:
+        def __init__(self) -> None:
+            self.qdrant = RecordingClient("qdrant")
+            self.neo4j = RecordingClient("neo4j")
+            self.entity_indexer = RecordingClient("entity_indexer")
+
+        async def drain(self) -> int:
+            return 0
+
+    monkeypatch.setattr(worker_mod, "OutboxWorker", StubWorker)
+
+    created = await client.post("/api/v1/threads", json={"title": "Disposable"})
+    assert created.status_code == 201
+    thread_id = created.json()["thread_id"]
+
+    deleted = await client.delete(f"/api/v1/threads/{thread_id}")
+    assert deleted.status_code == 200
+    assert closed == ["qdrant", "neo4j", "entity_indexer"]

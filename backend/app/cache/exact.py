@@ -59,6 +59,8 @@ class ExactCache:
         prompt_version: str = "v2",
         owner_user_id: str | None = None,
         answer_policy: str | None = None,
+        retrieval_mode: str | None = None,
+        use_rerank: bool = True,
     ) -> Answer | None:
         """Retrieve cached Answer if exact key matches in Redis."""
         if not self.enabled:
@@ -71,6 +73,8 @@ class ExactCache:
             prompt_version=prompt_version,
             owner_user_id=owner_user_id,
             answer_policy=answer_policy,
+            retrieval_mode=retrieval_mode,
+            use_rerank=use_rerank,
         )
         if not self.client:
             self._misses += 1
@@ -141,6 +145,8 @@ class ExactCache:
         ttl_seconds: int | None = None,
         owner_user_id: str | None = None,
         answer_policy: str | None = None,
+        retrieval_mode: str | None = None,
+        use_rerank: bool = True,
     ) -> str:
         """Store a synthesized answer under the exact owner/version/policy key."""
         key = generate_exact_cache_key(
@@ -150,6 +156,8 @@ class ExactCache:
             prompt_version=prompt_version,
             owner_user_id=owner_user_id,
             answer_policy=answer_policy,
+            retrieval_mode=retrieval_mode,
+            use_rerank=use_rerank,
         )
         if not self.enabled or not self.client:
             return key
