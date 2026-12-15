@@ -4,7 +4,7 @@ import re
 from app.core.acl import ACLScope
 
 DEFAULT_INDEX_VERSION = 0
-LEGACY_PROMPT_VERSION = "v1"
+LEGACY_PROMPT_VERSION = "v2"
 
 
 def normalize_query(query: str) -> str:

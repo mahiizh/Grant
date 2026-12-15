@@ -9,9 +9,7 @@ class QueryRequest(BaseModel):
     query: str
     scope: str | None = None
     thread_id: str | None = None
-    answer_policy: Literal["grounded_only", "grounded_plus_web"] = "grounded_plus_web"
-    # Diagnostic flag for live web-stage baselines; never set by the UI.
-    force_web: bool = False
+    answer_policy: Literal["grounded_only"] = "grounded_only"
 
 
 class EvidenceItem(BaseModel):
@@ -37,8 +35,8 @@ class QueryResponse(BaseModel):
     path: list[str] | None = None
     cost_usd: float
     latency_ms: float
-    source_kind: Literal["docs", "web", "unverified"] = "docs"
-    source: Literal["docs", "web", "model", "abstain"] = "docs"
+    source_kind: Literal["docs", "unverified"] = "docs"
+    source: Literal["docs", "model", "abstain"] = "docs"
     answer_path: list[str] = Field(default_factory=list)
     top_score: float = 0.0
     web_sources: list[dict[str, Any]] = Field(default_factory=list)

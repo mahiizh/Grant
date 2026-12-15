@@ -3,12 +3,12 @@ from pathlib import Path
 from typing import Any
 
 from app.core.acl import ACLScope
-from app.domain import Chunk, Entity, Relation
+from app.domain import Chunk, Entity, Evidence, Provenance, Relation
 from app.ingestion.chunking import chunk_parsed_document
 from app.ingestion.corpus import iter_corpus_files
 from app.ingestion.extraction import EntityRelationExtractor
 from app.ingestion.parse import parse_markdown
-from app.orchestration.workflow import RAGOrchestrator
+from app.orchestration.workflow import NOT_FOUND_MARKER, RAGOrchestrator
 from tests.fakes.fake_gateway import FakeModelGateway
 from tests.fakes.in_memory_cache import FakeExactCache
 from tests.fakes.in_memory_retrievers import (
@@ -109,3 +109,134 @@ def build_hermetic_orchestrator(
         query_history=FakeQueryHistory(),  # type: ignore[arg-type]
     )
     return orchestrator, materialized
+
+
+class EmptyHybridRetriever:
+    """Retriever returning no document chunks."""
+
+    async def search(
+        self,
+        query: str,
+        top_k: int = 5,
+        filter_criteria: Any = None,
+        rerank: bool = True,
+        extra_candidates: Any = None,
+    ) -> list[Evidence]:
+        return []
+
+    async def search_dense(
+        self, query: str, top_k: int = 5, filter_criteria: Any = None
+    ) -> list[Evidence]:
+        return []
+
+    async def search_sparse(
+        self, query: str, top_k: int = 5, filter_criteria: Any = None
+    ) -> list[Evidence]:
+        return []
+
+
+class EmptyGraphRetriever:
+    """Graph retriever with no entities or paths."""
+
+    async def search_entities(
+        self, query: str, top_k: int = 5, filter_criteria: Any = None
+    ) -> list[dict[str, Any]]:
+        return []
+
+    async def find_path(
+        self, source: str, target: str, filter_criteria: Any = None
+    ) -> list[str] | None:
+        return None
+
+    async def retrieve_path_evidence(
+        self, path: list[str] | None, filter_criteria: Any = None
+    ) -> list[Evidence]:
+        return []
+
+
+class EvidenceHybridRetriever:
+    """Retriever returning one local document chunk."""
+
+    def __init__(self) -> None:
+        self.chunk = Chunk(
+            chunk_id="chunk_docs_1",
+            doc_id="doc_docs_1",
+            index=0,
+            text="PostgreSQL is the authoritative document store.",
+            tokens=8,
+            acl_scope=ACLScope.public(),
+            provenance=Provenance.from_document("corpus/docs.md"),
+        )
+        self.evidence = [
+            Evidence(
+                chunk_id=self.chunk.chunk_id,
+                doc_id=self.chunk.doc_id,
+                text=self.chunk.text,
+                score=0.9,
+                retrieval_method="hybrid",
+                provenance=self.chunk.provenance,
+            )
+        ]
+
+    async def search(
+        self,
+        query: str,
+        top_k: int = 5,
+        filter_criteria: Any = None,
+        rerank: bool = True,
+        extra_candidates: Any = None,
+    ) -> list[Evidence]:
+        return list(self.evidence)
+
+    async def search_dense(
+        self, query: str, top_k: int = 5, filter_criteria: Any = None
+    ) -> list[Evidence]:
+        return list(self.evidence)
+
+    async def search_sparse(
+        self, query: str, top_k: int = 5, filter_criteria: Any = None
+    ) -> list[Evidence]:
+        return list(self.evidence)
+
+
+class FakeHistory:
+    """Write-only history recorder; a repeat answer must never come from here."""
+
+    def __init__(self) -> None:
+        self.record_calls: list[dict[str, Any]] = []
+
+    async def record(self, **kwargs: Any) -> tuple[str, str]:
+        self.record_calls.append(kwargs)
+        return f"qry-{len(self.record_calls)}", f"ans-{len(self.record_calls)}"
+
+
+class NotFoundGateway(FakeModelGateway):
+    """Return NOT_FOUND for grounded prompts."""
+
+    async def complete(self, prompt: str, *args: Any, **kwargs: Any) -> Any:
+        grounded = "<source_chunk" in prompt
+        default_mock = kwargs.pop("mock_response", None)
+        return await super().complete(
+            prompt,
+            *args,
+            mock_response=NOT_FOUND_MARKER if grounded else default_mock,
+            **kwargs,
+        )
+
+
+def build_orchestrator(
+    *,
+    hybrid: Any | None = None,
+    history: Any = None,
+    gateway: Any | None = None,
+    record_history: bool = False,
+) -> RAGOrchestrator:
+    return RAGOrchestrator(
+        hybrid_retriever=hybrid or EvidenceHybridRetriever(),  # type: ignore[arg-type]
+        graph_retriever=EmptyGraphRetriever(),  # type: ignore[arg-type]
+        exact_cache=FakeExactCache(),  # type: ignore[arg-type]
+        model_gateway=gateway or FakeModelGateway(),
+        cache_enabled=False,
+        query_history=history,
+        record_history=record_history,
+    )

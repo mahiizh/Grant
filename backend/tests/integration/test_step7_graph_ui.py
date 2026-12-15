@@ -86,7 +86,7 @@ async def test_step7_graph_ui_endpoints_and_filters() -> None:
             evidence=[],
             source_kind="docs",
             web_sources=[],
-            answer_policy="grounded_plus_web",
+            answer_policy="grounded_only",
             acl_scope=ACLScope.owner(ALICE),
             owner_user_id=ALICE,
             thread_id=None,

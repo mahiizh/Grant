@@ -40,27 +40,6 @@ except StoreGuardError as exc:
     pytest.exit(str(exc), returncode=3)
 
 from app.main import create_app  # noqa: E402
-from tests.fakes.fake_web import FakeWebClient, FakeWebIngestor  # noqa: E402
-
-
-@pytest.fixture(autouse=True)
-def mock_graspreach(monkeypatch: pytest.MonkeyPatch) -> Generator[Any, None, None]:
-    """No test may reach the real web; inject configurable in-memory fakes."""
-    from app.orchestration import workflow as workflow_module
-    from app.web_grounding import web as web_module
-    from app.web_grounding import web_ingest as web_ingest_module
-
-    client = FakeWebClient()
-    ingestor = FakeWebIngestor()
-    harness = SimpleNamespace(client=client, ingestor=ingestor)
-
-    monkeypatch.setattr(web_module, "get_web_client", lambda: client)
-    monkeypatch.setattr(web_module, "set_web_client", lambda _client: None)
-    monkeypatch.setattr(web_ingest_module, "get_web_ingestor", lambda: ingestor)
-    monkeypatch.setattr(web_ingest_module, "set_web_ingestor", lambda _ingestor: None)
-    monkeypatch.setattr(workflow_module, "get_web_client", lambda: client)
-    monkeypatch.setattr(workflow_module, "get_web_ingestor", lambda: ingestor)
-    yield harness
 
 
 @pytest.fixture(scope="session")

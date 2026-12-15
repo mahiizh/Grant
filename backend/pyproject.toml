@@ -10,7 +10,6 @@ dependencies = [
     "fastapi>=0.162.0",
     "fastembed>=0.9.1",
     "gliner>=0.2.0",
-    "graspreach>=0.1.0",
     "greenlet>=3.1.0",
     "langgraph>=0.2.0",
     "litellm>=1.108.0",
@@ -30,9 +29,6 @@ dependencies = [
 
 [tool.uv]
 package = false
-
-[tool.uv.sources]
-graspreach = { path = "../../grasp_agent", editable = true }
 
 [dependency-groups]
 dev = [

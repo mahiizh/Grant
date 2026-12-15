@@ -119,26 +119,9 @@ class Settings(BaseSettings):
     # marked explicitly so the model does not hallucinate missing text.
     LLM_EVIDENCE_MAX_CHARS_PER_CHUNK: int = 3000
     LLM_EVIDENCE_MAX_TOTAL_CHARS: int = 12000
-    # Answer policy and web grounding. The chat API defaults to grounded_plus_web;
-    # the eval runner explicitly defaults to grounded_only.
-    ANSWER_POLICY: Literal["grounded_only", "grounded_plus_web"] = "grounded_plus_web"
-    EVAL_ANSWER_POLICY: Literal["grounded_only", "grounded_plus_web"] = "grounded_only"
-    GRASPREACH_SRC_PATH: str = r"C:\projects\grasp_agent\src"
-    GRASPREACH_PYTHON: str | None = None
-    WEB_SEARCH_RESULTS: int = 3
-    WEB_MAX_PAGE_CHARS: int = 12000
-    # Split each fetched page into bounded chunks before write-back, then keep
-    # only the chunks most similar to the question for prompt context.
-    WEB_CHUNK_CHARS: int = 1200
-    WEB_CHUNK_OVERLAP_CHARS: int = 120
-    WEB_TOP_CHUNKS: int = 5
-    # Fetch well above the response cap so the wrapper can truncate locally
-    # instead of failing a whole Ask on one oversized page.
-    WEB_FETCH_MAX_BYTES: int = 2 * 1024 * 1024
-    WEB_SEARCH_TIMEOUT_SECONDS: float = 8.0
-    WEB_FETCH_TIMEOUT_SECONDS: float = 5.0
-    WEB_TOTAL_BUDGET_SECONDS: float = 12.0
-    WEB_CACHE_TTL_SECONDS: int = 600
+    # Answer policy: strictly grounded in indexed documents only.
+    ANSWER_POLICY: Literal["grounded_only"] = "grounded_only"
+    EVAL_ANSWER_POLICY: Literal["grounded_only"] = "grounded_only"
 
     # Extraction (GLiNER, local, no LLM in ingestion)
     GLINER_MODEL: str = "urchade/gliner_medium-v2.1"

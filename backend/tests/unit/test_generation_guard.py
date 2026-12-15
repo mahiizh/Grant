@@ -13,7 +13,6 @@ from app.orchestration.workflow import (
     RAGOrchestrator,
 )
 from tests.fakes.fake_gateway import FakeModelGateway
-from tests.fakes.fake_web import FakeWebClient, FakeWebIngestor
 from tests.fakes.in_memory_retrievers import (
     FakeGraphRetriever as GraphRetriever,
 )
@@ -23,24 +22,20 @@ from tests.fakes.in_memory_retrievers import (
 from tests.unit.test_orchestration import build_test_orchestrator
 from app.graph.retrievers import GraphRetriever as RealGraphRetriever
 from app.retrieval.hybrid import HybridRetriever as RealHybridRetriever
-from app.web_grounding.web import WebPage
 
 GUARD_SPAN = "Generation Guard: rejected unsupported answer"
 CACHE_GUARD_SPAN = "Exact Cache: rejected invalid cached answer"
 
 
 class FixedGateway(FakeModelGateway):
-    """Return fixed grounded/web responses while still counting model calls."""
+    """Return fixed grounded responses while still counting model calls."""
 
-    def __init__(self, grounded_response: str, web_response: str) -> None:
+    def __init__(self, grounded_response: str, _unused: str = "") -> None:
         super().__init__()
         self.grounded_response = grounded_response
-        self.web_response = web_response
 
     async def complete(self, prompt: str, *args: Any, **kwargs: Any) -> ModelResponse:
-        if "Fetched web sources:" in prompt:
-            content = self.web_response
-        elif "<source_chunk" in prompt:
+        if "<source_chunk" in prompt:
             content = self.grounded_response
         else:
             content = kwargs.get("mock_response") or self._synthesize(prompt)
@@ -49,7 +44,7 @@ class FixedGateway(FakeModelGateway):
 
 
 class EmptyHybridRetriever:
-    """Retriever with no document evidence, forcing the web branch."""
+    """Retriever with no document evidence."""
 
     async def search(
         self,
@@ -118,32 +113,24 @@ class SingleEvidenceHybridRetriever(EmptyHybridRetriever):
         return list(self.evidence)
 
 
-def build_web_orchestrator(
-    gateway: FixedGateway,
-    url: str,
-    hybrid: Any | None = None,
-) -> tuple[RAGOrchestrator, FakeWebClient]:
-    client = FakeWebClient(
-        pages=[
-            WebPage(
-                url=url,
-                title="Grounding guard page",
-                text="The fetched page contains the supported answer.",
-                fetched_at="2026-11-29T00:00:00Z",
-            )
-        ]
-    )
+@pytest.mark.anyio
+async def test_query_with_no_document_evidence_abstains_without_web_call() -> None:
+    gateway = FakeModelGateway()
     orchestrator = RAGOrchestrator(
-        hybrid_retriever=cast(
-            RealHybridRetriever, hybrid or EmptyHybridRetriever()
-        ),
+        hybrid_retriever=cast(RealHybridRetriever, EmptyHybridRetriever()),
         graph_retriever=cast(RealGraphRetriever, EmptyGraphRetriever()),
         model_gateway=cast(Any, gateway),
         cache_enabled=False,
-        web_client=cast(Any, client),
-        web_ingestor=cast(Any, FakeWebIngestor()),
     )
-    return orchestrator, client
+
+    state = await orchestrator.run(query="What is the incident escalation schedule?")
+
+    assert state["answer"] == ABSTENTION_ANSWER
+    assert state["is_abstention"] is True
+    assert state["route"] == "abstain" or state.get("source_kind") == "docs"
+    assert gateway._total_calls == 0
+    assert not hasattr(orchestrator, "web_client")
+    assert not any("web_step" in str(s.get("name", "")) for s in state.get("spans", []))
 
 
 def _spy_on_cache_writes(
@@ -208,54 +195,6 @@ async def test_grounded_answer_without_citations_is_rejected(
 
 
 @pytest.mark.anyio
-async def test_rejected_grounded_answer_makes_one_bounded_web_fallback() -> None:
-    url = "https://example.com/guard-fallback"
-    gateway = FixedGateway(
-        "Unsupported claim [chunk_phantom_0002].",
-        f"Fetched page supports the answer [{url}].",
-    )
-    orchestrator, client = build_web_orchestrator(
-        gateway, url, hybrid=SingleEvidenceHybridRetriever()
-    )
-
-    state = await orchestrator.run(
-        query="What happened in the unusual incident timeline?",
-        answer_policy="grounded_plus_web",
-    )
-
-    assert state["source_kind"] == "web"
-    assert not state["is_abstention"]
-    assert state["citations_valid"] is True
-    assert url in state["answer"]
-    assert "chunk_phantom_0002" not in state["answer"]
-    assert len(client.gather_calls) == 1
-    assert state["retry_count"] <= 2
-
-
-@pytest.mark.anyio
-async def test_rejected_web_answer_abstains_without_retrying() -> None:
-    url = "https://example.com/guard-web"
-    gateway = FixedGateway(
-        "unused",
-        "Unsupported web claim [https://example.com/never-fetched].",
-    )
-    orchestrator, client = build_web_orchestrator(gateway, url)
-
-    state = await orchestrator.run(
-        query="What happened in the unusual incident timeline?",
-        answer_policy="grounded_plus_web",
-        force_web=True,
-    )
-
-    assert state["answer"] == ABSTENTION_ANSWER
-    assert state["is_abstention"] is True
-    assert state["citations_valid"] is False
-    assert "never-fetched" not in state["answer"]
-    assert any(span["name"] == GUARD_SPAN for span in state.get("spans", []))
-    assert len(client.gather_calls) == 1
-
-
-@pytest.mark.anyio
 async def test_valid_grounded_answer_is_still_returned_and_cached(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -304,22 +243,23 @@ async def test_invalid_cached_answer_is_not_served() -> None:
     assert any(span["name"] == CACHE_GUARD_SPAN for span in state.get("spans", []))
 
 
-def test_web_chunk_ids_with_url_are_valid_citations() -> None:
-    chunk_id = "web_0_https://example.com/page"
+def test_url_citations_are_rejected() -> None:
+    url = "https://example.com/page"
     evidence = [
         Evidence(
-            chunk_id=chunk_id,
-            doc_id="web:https://example.com/page",
-            text="Supported web text.",
+            chunk_id="chunk_doc_1",
+            doc_id="doc_1",
+            text="Supported document text.",
             score=1.0,
-            retrieval_method="web",
-            provenance=Provenance.from_agent("https://example.com/page"),
+            retrieval_method="hybrid",
+            provenance=Provenance.from_document("corpus/doc.md"),
         )
     ]
 
     result = verify_claim_citations(
-        answer_text=f"Supported claim [{chunk_id}].",
+        answer_text=f"Unsupported URL claim [{url}].",
         evidence_list=evidence,
     )
 
-    assert result.is_valid is True, result.reason
+    assert result.is_valid is False
+    assert result.invalid_chunk_ids == [url]

@@ -11,8 +11,8 @@ from app.domain import Evidence
 # ``graph_forced`` bypasses the router and always takes the graph branch, then
 # uses the same RRF pool and CrossEncoder reranking as ``full``.
 RetrievalConfig = Literal["dense", "sparse", "hybrid", "full", "graph_forced"]
-AnswerPolicy = Literal["grounded_only", "grounded_plus_web"]
-AnswerSourceKind = Literal["docs", "web", "unverified"]
+AnswerPolicy = Literal["grounded_only"]
+AnswerSourceKind = Literal["docs", "unverified"]
 RETRIEVAL_CONFIGS: tuple[RetrievalConfig, ...] = (
     "dense",
     "sparse",
@@ -40,19 +40,12 @@ class RAGState(TypedDict, total=False):
     source_kind: AnswerSourceKind
     # Retrieval-only evals skip answer generation; multi-turn rewrites still run.
     retrieval_only: bool
-    # Diagnostic baseline flag: run retrieval, but force the web branch even if
-    # a previous run indexed a page for the same topic.
-    force_web: bool
     force_regenerate: bool
     route: str  # "cache", "vector", "graph", "hybrid", "abstain"
     is_cached: bool
     cache_hit_kind: str | None
     evidence: list[Evidence]
     retrieval_degraded: bool
-    web_pages: list[dict[str, Any]]
-    web_sources: list[dict[str, Any]]
-    web_error: str | None
-    web_fallback_reason: str | None
     query_id: str | None
     answer_id: str | None
     path: list[str] | None

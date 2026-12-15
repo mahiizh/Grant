@@ -2933,7 +2933,6 @@
             "type": "string",
             "enum": [
               "docs",
-              "web",
               "unverified"
             ],
             "title": "Source Kind",
@@ -3171,7 +3170,6 @@
             "type": "string",
             "enum": [
               "docs",
-              "web",
               "unverified"
             ],
             "title": "Source Kind",
@@ -3410,17 +3408,9 @@
           },
           "answer_policy": {
             "type": "string",
-            "enum": [
-              "grounded_only",
-              "grounded_plus_web"
-            ],
+            "const": "grounded_only",
             "title": "Answer Policy",
-            "default": "grounded_plus_web"
-          },
-          "force_web": {
-            "type": "boolean",
-            "title": "Force Web",
-            "default": false
+            "default": "grounded_only"
           }
         },
         "type": "object",
@@ -3485,7 +3475,6 @@
             "type": "string",
             "enum": [
               "docs",
-              "web",
               "unverified"
             ],
             "title": "Source Kind",
@@ -3495,7 +3484,6 @@
             "type": "string",
             "enum": [
               "docs",
-              "web",
               "model",
               "abstain"
             ],
@@ -3654,12 +3642,9 @@
           },
           "answer_policy": {
             "type": "string",
-            "enum": [
-              "grounded_only",
-              "grounded_plus_web"
-            ],
+            "const": "grounded_only",
             "title": "Answer Policy",
-            "default": "grounded_plus_web"
+            "default": "grounded_only"
           }
         },
         "type": "object",

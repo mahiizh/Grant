@@ -1056,7 +1056,7 @@ export interface components {
              * @default docs
              * @enum {string}
              */
-            source_kind: "docs" | "web" | "unverified";
+            source_kind: "docs" | "unverified";
             /**
              * Source
              * @default docs
@@ -1142,7 +1142,7 @@ export interface components {
              * @default docs
              * @enum {string}
              */
-            source_kind: "docs" | "web" | "unverified";
+            source_kind: "docs" | "unverified";
             /**
              * Source
              * @default docs
@@ -1222,15 +1222,10 @@ export interface components {
             thread_id?: string | null;
             /**
              * Answer Policy
-             * @default grounded_plus_web
-             * @enum {string}
+             * @default grounded_only
+             * @constant
              */
-            answer_policy: "grounded_only" | "grounded_plus_web";
-            /**
-             * Force Web
-             * @default false
-             */
-            force_web: boolean;
+            answer_policy: "grounded_only";
         };
         /**
          * QueryResponse
@@ -1260,13 +1255,13 @@ export interface components {
              * @default docs
              * @enum {string}
              */
-            source_kind: "docs" | "web" | "unverified";
+            source_kind: "docs" | "unverified";
             /**
              * Source
              * @default docs
              * @enum {string}
              */
-            source: "docs" | "web" | "model" | "abstain";
+            source: "docs" | "model" | "abstain";
             /** Answer Path */
             answer_path?: string[];
             /**
@@ -1327,10 +1322,10 @@ export interface components {
             use_rerank: boolean;
             /**
              * Answer Policy
-             * @default grounded_plus_web
-             * @enum {string}
+             * @default grounded_only
+             * @constant
              */
-            answer_policy: "grounded_only" | "grounded_plus_web";
+            answer_policy: "grounded_only";
         };
         /** SettingsResponse */
         SettingsResponse: {

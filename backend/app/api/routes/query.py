@@ -76,7 +76,7 @@ def _build_response(request: QueryRequest, state: dict[str, Any]) -> QueryRespon
         source=str(metadata["source"]),
         answer_path=list(metadata["answer_path"]),
         top_score=float(metadata["top_score"]),
-        web_sources=list(state.get("web_sources", []) or []),
+        web_sources=[],
         query_id=state.get("query_id"),
         answer_id=state.get("answer_id"),
         stage_timings_ms=dict(state.get("stage_timings_ms", {}) or {}),
@@ -113,7 +113,6 @@ async def query_pipeline(
                 thread_id=request.thread_id,
                 owner_user_id=current_user.user_id,
                 answer_policy=request.answer_policy,
-                force_web=request.force_web,
                 record_history=True,
             )
         )
@@ -165,7 +164,6 @@ async def query_pipeline_stream(
                         thread_id=request.thread_id,
                         owner_user_id=current_user.user_id,
                         answer_policy=request.answer_policy,
-                        force_web=request.force_web,
                         token_sink=token_sink,
                         record_history=True,
                     )

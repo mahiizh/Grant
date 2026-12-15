@@ -10,11 +10,8 @@ from app.core.acl import ACLScope
 from app.db.models import AnswerRecord, Base
 from app.history.service import QueryHistoryService
 from app.orchestration.workflow import RAGOrchestrator
-from app.web_grounding.web import WebPage
 from tests.fakes.fake_gateway import FakeModelGateway
-from tests.fakes.fake_web import FakeWebClient, FakeWebIngestor
-from tests.unit.test_slice2_web_grounding import (
-    EmptyGraphRetriever,
+from tests.fakes.hermetic import (
     EmptyHybridRetriever,
     EvidenceHybridRetriever,
     FakeHistory,
@@ -24,28 +21,17 @@ from tests.unit.test_slice2_web_grounding import (
 
 METADATA_FIELDS = ("source", "answer_path", "top_score", "stage_timings_ms")
 
-WEB_PAGE = WebPage(
-    url="https://example.com/metadata",
-    title="Metadata source",
-    text="The incident timeline describes detection and containment steps.",
-    fetched_at="2026-11-26T00:00:00Z",
-)
-
 
 def _build(
     *,
     history: FakeHistory,
     hybrid: Any,
     gateway: Any,
-    web_client: Any = None,
-    web_ingestor: Any = None,
 ) -> RAGOrchestrator:
     return build_orchestrator(
         history=history,
         hybrid=hybrid,
         gateway=gateway,
-        web_client=web_client,
-        web_ingestor=web_ingestor,
         record_history=True,
     )
 
@@ -55,16 +41,12 @@ async def _run_path(
     hybrid: Any,
     gateway: Any,
     answer_policy: str,
-    web_client: Any = None,
-    web_ingestor: Any = None,
 ) -> tuple[FakeHistory, dict[str, Any]]:
     history = FakeHistory()
     orchestrator = _build(
         history=history,
         hybrid=hybrid,
         gateway=gateway,
-        web_client=web_client,
-        web_ingestor=web_ingestor,
     )
     state = await orchestrator.run(
         query="What happened in the incident timeline?",
@@ -98,31 +80,16 @@ async def test_docs_path_records_all_answer_metadata() -> None:
 
 
 @pytest.mark.anyio
-async def test_web_path_records_all_answer_metadata() -> None:
+async def test_empty_evidence_abstains_without_web_call() -> None:
     history, state = await _run_path(
         hybrid=EmptyHybridRetriever(),
         gateway=FakeModelGateway(),
-        answer_policy="grounded_plus_web",
-        web_client=FakeWebClient(pages=[WEB_PAGE]),
-        web_ingestor=FakeWebIngestor(),
+        answer_policy="grounded_only",
     )
     assert len(history.record_calls) == 1
-    _assert_recorded(history.record_calls[0], "web", ["docs", "web"])
-    assert state["source_kind"] == "web"
-
-
-@pytest.mark.anyio
-async def test_model_path_records_all_answer_metadata() -> None:
-    history, state = await _run_path(
-        hybrid=EmptyHybridRetriever(),
-        gateway=FakeModelGateway(),
-        answer_policy="grounded_plus_web",
-        web_client=FakeWebClient(),
-        web_ingestor=FakeWebIngestor(),
-    )
-    assert len(history.record_calls) == 1
-    _assert_recorded(history.record_calls[0], "model", ["docs", "web", "model"])
-    assert state["source_kind"] == "unverified"
+    _assert_recorded(history.record_calls[0], "abstain", ["docs", "abstain"])
+    assert state["is_abstention"] is True
+    assert state["source_kind"] == "docs"
 
 
 @pytest.mark.anyio
@@ -151,25 +118,25 @@ async def test_answer_record_persists_metadata_fields() -> None:
                 rewritten_query="What changed?",
                 answer="A grounded answer.",
                 evidence=[],
-                source_kind="web",
+                source_kind="docs",
                 web_sources=[],
-                answer_policy="grounded_plus_web",
+                answer_policy="grounded_only",
                 acl_scope=ACLScope.public(),
                 owner_user_id=None,
                 thread_id=None,
-                source="web",
-                answer_path=["docs", "web"],
+                source="docs",
+                answer_path=["docs"],
                 top_score=0.81234,
-                stage_timings_ms={"web": 12.5, "llm": 34.5},
+                stage_timings_ms={"retrieve": 12.5, "llm": 34.5},
             )
             record = (
                 await session.execute(
                     select(AnswerRecord).where(AnswerRecord.answer_id == answer_id)
                 )
             ).scalar_one()
-            assert record.source == "web"
-            assert record.path == ["docs", "web"]
+            assert record.source == "docs"
+            assert record.path == ["docs"]
             assert record.top_score == 0.81234
-            assert record.stage_timings_ms == {"web": 12.5, "llm": 34.5}
+            assert record.stage_timings_ms == {"retrieve": 12.5, "llm": 34.5}
     finally:
         await engine.dispose()

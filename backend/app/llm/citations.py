@@ -9,21 +9,20 @@ from app.domain import Evidence
 class CitationCheckResult:
     """Outcome of validating claim-level citations in synthesized answers."""
 
-    is_valid: bool
+    is_valid: bool 
     cited_chunk_ids: list[str] = field(default_factory=list)
     invalid_chunk_ids: list[str] = field(default_factory=list)
     reason: str = "Citations verified successfully"
 
 
 _BRACKETED_CITATION = re.compile(r"\[([^\]]+)\]")
-# Evidence IDs can contain URL-derived text (for example web chunk IDs). Match
-# any bracket token and validate it against retrieved evidence below instead of
-# rejecting valid citations with an overly narrow ID pattern.
-_CITATION_TOKEN = re.compile(r"[^\]\s,]+")
+# Match bracketed chunk IDs and URL-like citation tokens so URL citations are
+# captured and rejected when not present in retrieved evidence chunk IDs.
+_CITATION_TOKEN = re.compile(r"[A-Za-z0-9_.:/=#?&%-]+")
 
 
 def extract_citations(text: str) -> list[str]:
-    """Extract chunk IDs and URLs used as answer citations inside brackets.
+    """Extract chunk IDs used as answer citations inside brackets.
 
     A single bracket may contain several comma-separated citations; each token
     is validated independently so a valid answer with grouped citations still
@@ -58,13 +57,10 @@ def verify_claim_citations(
             reason="Answer contains claims but provides zero claim-level citations.",
         )
 
-    # Check that all cited chunks/URLs actually exist in the retrieved evidence set.
+    # Check that all cited chunk IDs actually exist in the retrieved evidence set.
     valid_evidence_ids = {ev.chunk_id for ev in evidence_list}
-    valid_uris = {ev.provenance.source_uri for ev in evidence_list}
     invalid_ids = [
-        citation
-        for citation in cited_ids
-        if citation not in valid_evidence_ids and citation not in valid_uris
+        citation for citation in cited_ids if citation not in valid_evidence_ids
     ]
 
     if invalid_ids:

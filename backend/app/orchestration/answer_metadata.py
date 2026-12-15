@@ -1,10 +1,10 @@
 """Derive the four answer-metadata fields persisted with every answer.
 
 The values are computed from the final workflow state so every terminal path
-(docs, web, model, abstain, small talk and exact-cache hit) stores the same
+(docs, model, abstain, small talk and exact-cache hit) stores the same
 shape of metadata. ``path`` describes the answer-source hops, e.g.
-``["docs", "web"]`` rendered as ``docs→web``; it is distinct from the graph
-traversal path stored in ``RAGState["path"]``.
+``["docs"]``; it is distinct from the graph traversal path stored in
+``RAGState["path"]``.
 """
 
 from __future__ import annotations
@@ -28,17 +28,13 @@ def build_answer_metadata(
         source: AnswerSource = "abstain"
     elif route == "small_talk" or source_kind == "unverified":
         source = "model"
-    elif source_kind == "web":
-        source = "web"
     else:
         source = "docs"
 
     if source == "abstain":
         answer_path = ["docs", "abstain"] if route != "abstain" else ["abstain"]
     elif source == "model":
-        answer_path = ["model"] if route == "small_talk" else ["docs", "web", "model"]
-    elif source == "web":
-        answer_path = ["web"] if state.get("force_web") else ["docs", "web"]
+        answer_path = ["model"] if route == "small_talk" else ["docs", "model"]
     else:
         answer_path = ["docs"]
 

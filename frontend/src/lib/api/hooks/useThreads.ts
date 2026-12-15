@@ -11,12 +11,7 @@ interface CitationItem {
   path?: string[] | null;
 }
 
-interface WebSourceItem {
-  url?: string | null;
-  title?: string | null;
-}
-
-type AnswerSourceKind = "docs" | "web" | "unverified";
+type AnswerSourceKind = "docs" | "unverified";
 
 interface PipelineStageItem {
   id: string;
@@ -38,11 +33,10 @@ interface MessageGeneration {
   trace_id?: string | null;
   citations: CitationItem[];
   source_kind?: AnswerSourceKind;
-  source?: "docs" | "web" | "model" | "abstain";
+  source?: "docs" | "model" | "abstain";
   answer_path?: string[];
   top_score?: number;
   stage_timings_ms?: Record<string, number>;
-  web_sources?: WebSourceItem[];
   query_id?: string | null;
   answer_id?: string | null;
   created_at: string;
@@ -68,11 +62,10 @@ export interface MessageItem {
   feedback_note?: string | null;
   generations: MessageGeneration[];
   source_kind?: AnswerSourceKind;
-  source?: "docs" | "web" | "model" | "abstain";
+  source?: "docs" | "model" | "abstain";
   answer_path?: string[];
   top_score?: number;
   stage_timings_ms?: Record<string, number>;
-  web_sources?: WebSourceItem[];
   query_id?: string | null;
   answer_id?: string | null;
   created_at: string;

@@ -3,7 +3,7 @@ import json
 from typing import Any, cast
 
 from app.cache import CacheInvalidator, ExactCache, generate_exact_cache_key
-from app.cache.exact import DOCS_CACHE_TTL_SECONDS, WEB_CACHE_TTL_SECONDS
+from app.cache.exact import DOCS_CACHE_TTL_SECONDS
 from app.cache.keys import DEFAULT_INDEX_VERSION
 from app.core.acl import ACLScope
 from app.domain import Answer, Evidence, Provenance
@@ -50,7 +50,7 @@ def test_exact_cache_key_generation() -> None:
             (
                 "anon",
                 str(DEFAULT_INDEX_VERSION),
-                "v1",
+                "v2",
                 "grounded_only",
                 "public",
                 "which database is source of truth?",
@@ -76,13 +76,13 @@ def test_exact_key_uses_documented_inputs_including_shared_scope() -> None:
         query, alice, owner_user_id="usr_alice_01", index_version=DEFAULT_INDEX_VERSION + 1
     )
     assert base != generate_exact_cache_key(
-        query, alice, owner_user_id="usr_alice_01", prompt_version="v2"
+        query, alice, owner_user_id="usr_alice_01", prompt_version="v3"
     )
     assert base != generate_exact_cache_key(
         query,
         alice,
         owner_user_id="usr_alice_01",
-        answer_policy="grounded_plus_web",
+        answer_policy="custom_policy",
     )
 
 
@@ -135,25 +135,18 @@ def test_exact_cache_owner_isolation() -> None:
     assert cache.get(query, ACLScope.public()) is None
 
 
-def test_exact_cache_ttls_are_24h_docs_and_6h_web() -> None:
+def test_exact_cache_ttl_is_24h_for_docs() -> None:
     redis = FakeRedis()
     cache = ExactCache(redis_client=cast(Any, redis))
-    query = "What is the current population of Tokyo?"
+    query = "Where is the evidence stored?"
     docs_key = cache.set(
-        "Where is the evidence stored?",
-        create_sample_answer(query, "PostgreSQL."),
-        ACLScope.public(),
-    )
-    web_key = cache.set(
         query,
-        create_sample_answer(query, "Tokyo has 14 million residents.", source_kind="web"),
+        create_sample_answer(query, "PostgreSQL."),
         ACLScope.public(),
     )
 
     assert redis.ttls[f"exact:{docs_key}"] == DOCS_CACHE_TTL_SECONDS
-    assert redis.ttls[f"exact:{web_key}"] == WEB_CACHE_TTL_SECONDS
     assert DOCS_CACHE_TTL_SECONDS == 86400
-    assert WEB_CACHE_TTL_SECONDS == 21600
 
 
 def test_outbox_cache_invalidation_lifecycle() -> None:

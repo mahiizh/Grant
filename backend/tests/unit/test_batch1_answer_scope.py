@@ -130,7 +130,6 @@ def test_evidence_carries_citation_id_and_acl_scope_from_payload() -> None:
 
 def test_regeneration_bypasses_exact_cache() -> None:
     assert should_bypass_exact_cache({"force_regenerate": True})
-    assert should_bypass_exact_cache({"force_web": True})
     assert not should_bypass_exact_cache({})
 
 

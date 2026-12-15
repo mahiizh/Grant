@@ -17,22 +17,12 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanE
 from app.core.config import get_settings
 from app.observability import tracer as telemetry
 from app.orchestration.workflow import RAGOrchestrator
-from app.web_grounding.web import WebPage
 from tests.fakes.fake_gateway import FakeModelGateway
-from tests.fakes.fake_web import FakeWebClient, FakeWebIngestor
-from tests.unit.test_slice2_web_grounding import (
-    EmptyGraphRetriever,
+from tests.fakes.hermetic import (
     EmptyHybridRetriever,
     EvidenceHybridRetriever,
     FakeHistory,
     build_orchestrator,
-)
-
-WEB_PAGE = WebPage(
-    url="https://example.com/tracing",
-    title="Tracing source",
-    text="The incident timeline describes detection and containment steps.",
-    fetched_at="2026-11-26T00:00:00Z",
 )
 
 
@@ -146,21 +136,10 @@ def test_docs_path_emits_node_and_llm_spans(monkeypatch: pytest.MonkeyPatch) -> 
     provider.shutdown()
 
 
-def test_web_and_abstain_nodes_emit_spans(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_abstain_node_emits_span(monkeypatch: pytest.MonkeyPatch) -> None:
     provider, exporter = _provider_with_memory_exporter()
     monkeypatch.setattr(telemetry, "get_tracer", lambda: provider.get_tracer(telemetry.TRACER_NAME))
 
-    web_orch = build_orchestrator(
-        history=FakeHistory(),
-        hybrid=EmptyHybridRetriever(),
-        gateway=FakeModelGateway(),
-        web_client=FakeWebClient(pages=[WEB_PAGE]),
-        web_ingestor=FakeWebIngestor(),
-    )
-    _run(web_orch, "grounded_plus_web")
-    assert "langgraph.web_step" in {s.name for s in exporter.get_finished_spans()}
-
-    exporter.clear()
     abstain_orch = build_orchestrator(
         history=FakeHistory(),
         hybrid=EmptyHybridRetriever(),

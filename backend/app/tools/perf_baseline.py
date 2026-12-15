@@ -537,7 +537,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--iterations", type=int, default=1)
     parser.add_argument("--warmup", type=int, default=0)
     parser.add_argument("--retrieval-only", action="store_true", help="Skip generation; measure retrieval path.")
-    parser.add_argument("--answer-policy", choices=["grounded_only", "grounded_plus_web"], default="grounded_only")
+    parser.add_argument("--answer-policy", choices=["grounded_only"], default="grounded_only")
     parser.add_argument("--no-cache", action="store_true")
     parser.add_argument(
         "--clear-exact-cache",

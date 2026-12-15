@@ -11,9 +11,8 @@ from app.domain import Answer, Evidence, Provenance, SourceTier
 
 logger = logging.getLogger(__name__)
 
-# One day for grounded document answers; web facts go stale faster.
+# One day for grounded document answers.
 DOCS_CACHE_TTL_SECONDS = 24 * 60 * 60
-WEB_CACHE_TTL_SECONDS = 6 * 60 * 60
 # Deterministic abstentions use the same bounded TTL as grounded document
 # answers; index-version/ACL invalidation remains the primary staleness guard.
 ABSTENTION_CACHE_TTL_SECONDS = DOCS_CACHE_TTL_SECONDS
@@ -57,7 +56,7 @@ class ExactCache:
         query: str,
         acl_scope: ACLScope | None = None,
         index_version: int = DEFAULT_INDEX_VERSION,
-        prompt_version: str = "v1",
+        prompt_version: str = "v2",
         owner_user_id: str | None = None,
         answer_policy: str | None = None,
     ) -> Answer | None:
@@ -125,8 +124,7 @@ class ExactCache:
                 router_strategy="cache",
                 cost_usd=0.0,
                 latency_ms=1.2,
-                source_kind=data.get("source_kind", "docs"),
-                web_sources=list(data.get("web_sources", []) or []),
+                source_kind="unverified" if data.get("source_kind") == "unverified" else "docs",
             )
         except Exception as e:
             logger.error("Error reading from Redis exact cache: %s", e)
@@ -139,7 +137,7 @@ class ExactCache:
         answer: Answer,
         acl_scope: ACLScope | None = None,
         index_version: int = DEFAULT_INDEX_VERSION,
-        prompt_version: str = "v1",
+        prompt_version: str = "v2",
         ttl_seconds: int | None = None,
         owner_user_id: str | None = None,
         answer_policy: str | None = None,
@@ -157,11 +155,7 @@ class ExactCache:
             return key
 
         if ttl_seconds is None:
-            ttl_seconds = (
-                WEB_CACHE_TTL_SECONDS
-                if answer.source_kind == "web"
-                else DOCS_CACHE_TTL_SECONDS
-            )
+            ttl_seconds = DOCS_CACHE_TTL_SECONDS
         self.last_set_ttl = ttl_seconds
 
         try:
@@ -189,7 +183,6 @@ class ExactCache:
                 "evidence": evidence_dicts,
                 "is_abstention": answer.is_abstention,
                 "source_kind": answer.source_kind,
-                "web_sources": list(answer.web_sources or []),
                 "acl_scope": acl_scope.model_dump(mode="json") if acl_scope else None,
                 "shared_scope": acl_scope.shared_scope if acl_scope else None,
                 "owner_user_id": owner_user_id,

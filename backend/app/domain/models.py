@@ -102,7 +102,7 @@ class Evidence(BaseModel):
     acl_scope: ACLScope | None = None
 
 
-AnswerSourceKind = Literal["docs", "web", "unverified"]
+AnswerSourceKind = Literal["docs", "unverified"]
 
 
 class Answer(BaseModel):
@@ -118,4 +118,3 @@ class Answer(BaseModel):
     cost_usd: float = 0.0
     latency_ms: float = 0.0
     source_kind: AnswerSourceKind = "docs"
-    web_sources: list[dict[str, Any]] = Field(default_factory=list)

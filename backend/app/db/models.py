@@ -248,7 +248,7 @@ class QueryRecord(Base):
     raw_query: Mapped[str] = mapped_column(Text, nullable=False)
     rewritten_query: Mapped[str | None] = mapped_column(Text, nullable=True)
     query_hash: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
-    answer_policy: Mapped[str] = mapped_column(String(32), default="grounded_plus_web", nullable=False)
+    answer_policy: Mapped[str] = mapped_column(String(32), default="grounded_only", nullable=False)
     # Scope used when the query/answer lineage was recorded. Mixed evidence
     # collapses this to an owner-only scope.
     acl_scope: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)

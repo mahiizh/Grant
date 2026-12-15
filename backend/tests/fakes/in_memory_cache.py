@@ -24,7 +24,7 @@ class FakeExactCache:
         query: str,
         acl_scope: ACLScope | None = None,
         index_version: int = DEFAULT_INDEX_VERSION,
-        prompt_version: str = "v1",
+        prompt_version: str = "v2",
         owner_user_id: str | None = None,
         answer_policy: str | None = None,
     ) -> Answer | None:
@@ -53,7 +53,6 @@ class FakeExactCache:
             cost_usd=0.0,
             latency_ms=1.5,
             source_kind=original_answer.source_kind,
-            web_sources=list(original_answer.web_sources or []),
         )
 
     def set(
@@ -62,14 +61,14 @@ class FakeExactCache:
         answer: Answer,
         acl_scope: ACLScope | None = None,
         index_version: int = DEFAULT_INDEX_VERSION,
-        prompt_version: str = "v1",
+        prompt_version: str = "v2",
         ttl_seconds: int | None = None,
         owner_user_id: str | None = None,
         answer_policy: str | None = None,
     ) -> str:
         if ttl_seconds is None:
-            from app.cache.exact import DOCS_CACHE_TTL_SECONDS, WEB_CACHE_TTL_SECONDS
-            ttl_seconds = WEB_CACHE_TTL_SECONDS if getattr(answer, "source_kind", "docs") == "web" else DOCS_CACHE_TTL_SECONDS
+            from app.cache.exact import DOCS_CACHE_TTL_SECONDS
+            ttl_seconds = DOCS_CACHE_TTL_SECONDS
         self.last_set_ttl = ttl_seconds
         key = generate_exact_cache_key(
             query=query,

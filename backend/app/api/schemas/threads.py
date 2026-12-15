@@ -32,7 +32,7 @@ class MessageGeneration(BaseModel):
     tokens: int | None = None
     trace_id: str | None = None
     citations: list[CitationItem] = []
-    source_kind: Literal["docs", "web", "unverified"] = "docs"
+    source_kind: Literal["docs", "unverified"] = "docs"
     source: str = "docs"
     answer_path: list[str] = Field(default_factory=list)
     top_score: float = 0.0
@@ -62,7 +62,7 @@ class MessageItem(BaseModel):
     feedback: str | None = None  # "up" | "down"
     feedback_note: str | None = None
     generations: list[MessageGeneration] = []
-    source_kind: Literal["docs", "web", "unverified"] = "docs"
+    source_kind: Literal["docs", "unverified"] = "docs"
     source: str = "docs"
     answer_path: list[str] = Field(default_factory=list)
     top_score: float = 0.0
@@ -108,7 +108,7 @@ class SendMessageRequest(BaseModel):
     retrieval_mode: str | None = None  # "hybrid" | "vector" | "graph"
     use_cache: bool = True
     use_rerank: bool = True
-    answer_policy: Literal["grounded_only", "grounded_plus_web"] = "grounded_plus_web"
+    answer_policy: Literal["grounded_only"] = "grounded_only"
 
 
 class FeedbackRequest(BaseModel):

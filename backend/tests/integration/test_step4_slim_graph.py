@@ -7,7 +7,6 @@ isolation against the isolated test stores only.
 
 import uuid
 from typing import Any
-from datetime import UTC, datetime
 
 import pytest
 from sqlalchemy import func, select
@@ -28,8 +27,6 @@ from app.indexing.qdrant_indexer import EntityVectorIndex, QdrantIndexer
 from app.indexing.reconciler import run_reconciliation
 from app.ingestion.pipeline import IngestionPipeline
 from app.retrieval.filters import RetrievalFilter
-from app.web_grounding.web import WebPage
-from app.web_grounding.web_ingest import WebPageIngestor
 
 pytestmark = pytest.mark.integration
 
@@ -234,20 +231,6 @@ async def test_step4_slim_graph_and_zero_drift() -> None:
         )
         assert bob_evidence == []
 
-        # Web write-back follows the same slim index path as uploads.
-        page = WebPage(
-            url=f"https://example.test/step4/{suffix}",
-            title="Step Four Web Note",
-            text="Harbor Lantern guides Meridian Buoy through the channel.",
-            fetched_at=datetime.now(UTC).isoformat(),
-            provider="test",
-        )
-        web_evidence = await WebPageIngestor().ingest([page], owner_user_id=owner)
-        assert web_evidence
-        web_doc_id = web_evidence[0].doc_id
-        await _drain_outbox()
-        assert await run_reconciliation(repair=False) == 0
-
         snapshot_before_dry_run = await _snapshot()
         assert await run_reconciliation(dry_run=True) == 0
         assert await _snapshot() == snapshot_before_dry_run
@@ -312,13 +295,6 @@ async def test_step4_slim_graph_and_zero_drift() -> None:
         after_delete_counts = await _neo4j_counts(neo4j)
         print(f"Step4 Neo4j counts after delete: {after_delete_counts}")
         assert after_delete_counts["nodes"] < after_ingest_counts["nodes"]
-        assert await run_reconciliation(repair=False) == 0
-
-        # Clean up the web document so subsequent tests see zero drift.
-        async with get_session() as session:
-            await DocumentRepository.delete_document(session, web_doc_id)
-            await session.commit()
-        await _drain_outbox()
         assert await run_reconciliation(repair=False) == 0
     finally:
         await graph.close()

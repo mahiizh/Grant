@@ -717,7 +717,7 @@ async def send_message(
             metadata = _thread_answer_metadata(
                 state, thread_scope=scope, owner_user_id=current_user.user_id
             )
-            answer_verified = source_kind in {"docs", "web"} and bool(raw_evidence)
+            answer_verified = source_kind == "docs" and bool(raw_evidence)
             answer_source_doc = next(
                 (
                     str(getattr(ev, "doc_id"))
@@ -1213,7 +1213,7 @@ async def regenerate_message(
                 thread_history=history,
                 owner_user_id=current_user.user_id,
                 is_admin=current_user.is_admin,
-                answer_policy="grounded_plus_web",
+                answer_policy="grounded_only",
                 force_regenerate=True,
                 record_history=True,
             )
