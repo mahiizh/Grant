@@ -256,6 +256,20 @@ class OutboxWorker:
             elif event_type == OutboxEventType.DOCUMENT_INGESTED.value:
                 await self._sync_document_graph(session=session, payload=payload)
 
+            else:
+                reason = f"Unknown or retired outbox event type: {event_type}"
+                logger.warning(
+                    "Dead-lettering outbox event %s (%s) rather than retrying",
+                    event.event_id,
+                    reason,
+                )
+                await OutboxService.mark_dead_letter(
+                    session=session,
+                    event_id=event.event_id,
+                    error_message=reason,
+                )
+                return False
+
             # Mark processed on success
             await OutboxService.mark_processed(session=session, event_id=event.event_id)
             return True

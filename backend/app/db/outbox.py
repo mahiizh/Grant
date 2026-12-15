@@ -163,6 +163,26 @@ class OutboxService:
         return event
 
     @staticmethod
+    async def mark_dead_letter(
+        session: AsyncSession,
+        event_id: str,
+        error_message: str,
+    ) -> OutboxEventRecord | None:
+        """Immediately move an unprocessable or retired event to DEAD_LETTER."""
+        stmt = select(OutboxEventRecord).where(OutboxEventRecord.event_id == event_id)
+        result = await session.execute(stmt)
+        event = result.scalar_one_or_none()
+        if event is None:
+            return None
+
+        event.status = OutboxStatus.DEAD_LETTER.value
+        event.last_error = error_message
+        event.available_at = None
+        event.locked_by = None
+        event.locked_at = None
+        return event
+
+    @staticmethod
     async def mark_failed(
         session: AsyncSession,
         event_id: str,

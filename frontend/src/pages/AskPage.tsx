@@ -101,6 +101,13 @@ function getAnswerRouteBadge(
 }
 
 export function AskPage() {
+  // TODO(golden-export): Feature-flagged off until end-to-end gaps are fixed:
+  // 1) EVAL_CANDIDATES_DIR defaults to None (POST /golden returns HTTP 400 by default)
+  // 2) No promotion pipeline moves golden_candidates.jsonl into evals/golden/
+  // 3) Exported items omit required GoldenQuestion.cluster_id, split, and ACL scope fields
+  // 4)route="small_talk" is not a valid GoldenQuestion.optimal_strategy Literal
+  const GOLDEN_EXPORT_ENABLED = false;
+
   const [searchParams, setSearchParams] = useSearchParams();
   // Thread API Hooks
   const { data: threadsList = [], refetch: refetchThreads } = useThreads();
@@ -1001,14 +1008,16 @@ export function AskPage() {
                                 <ThumbsDown className="h-3.5 w-3.5" />
                               </button>
 
-                              {/* Add to Golden Set */}
-                              <button
-                                onClick={() => handleAddToGolden(msg.message_id)}
-                                className="p-1.5 text-zinc-400 hover:text-amber-300 rounded hover:bg-zinc-800/60 transition-colors"
-                                title="Add to golden evaluation set"
-                              >
-                                <BookmarkPlus className="h-3.5 w-3.5" />
-                              </button>
+                              {/* Add to Golden Set (feature-flagged off until E2E schema/promotion gaps fixed) */}
+                              {GOLDEN_EXPORT_ENABLED && (
+                                <button
+                                  onClick={() => handleAddToGolden(msg.message_id)}
+                                  className="p-1.5 text-zinc-400 hover:text-amber-300 rounded hover:bg-zinc-800/60 transition-colors"
+                                  title="Add to golden evaluation set"
+                                >
+                                  <BookmarkPlus className="h-3.5 w-3.5" />
+                                </button>
+                              )}
                             </div>
                           </div>
                         </div>

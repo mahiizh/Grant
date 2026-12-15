@@ -204,3 +204,71 @@ async def test_outbox_worker_handles_cache_invalidation(test_session: AsyncSessi
     assert invalidator.events == [
         ("CACHE_INVALIDATED", {"doc_id": "doc_cache", "reason": "document_deletion"})
     ]
+
+
+@pytest.mark.anyio
+async def test_outbox_worker_dead_letters_legacy_web_write_back_events(
+    test_session: AsyncSession,
+) -> None:
+    """Legacy WEB_WRITE_BACK or unknown events are dead-lettered once instead of crashing/retrying."""
+    from datetime import timedelta
+
+    from app.db.models import OutboxEventRecord
+
+    past = datetime.now(UTC) - timedelta(minutes=5)
+    test_session.add_all(
+        [
+            OutboxEventRecord(
+                event_id="evt_web_pending",
+                event_type="WEB_WRITE_BACK",
+                aggregate_type="web_page",
+                aggregate_id="https://example.test/pending",
+                payload={"url": "https://example.test/pending"},
+                status=OutboxStatus.PENDING.value,
+                available_at=past,
+            ),
+            OutboxEventRecord(
+                event_id="evt_web_failed",
+                event_type="WEB_WRITE_BACK",
+                aggregate_type="web_page",
+                aggregate_id="https://example.test/failed",
+                payload={"url": "https://example.test/failed"},
+                status=OutboxStatus.FAILED.value,
+                retry_count=1,
+                max_retries=3,
+                available_at=past,
+            ),
+            OutboxEventRecord(
+                event_id="evt_web_claimed_stale",
+                event_type="WEB_WRITE_BACK",
+                aggregate_type="web_page",
+                aggregate_id="https://example.test/claimed",
+                payload={"url": "https://example.test/claimed"},
+                status=OutboxStatus.PROCESSING.value,
+                locked_by="crashed-worker",
+                locked_at=past,
+            ),
+        ]
+    )
+    await test_session.flush()
+
+    worker = OutboxWorker(
+        qdrant_indexer=cast(QdrantIndexer, FakeQdrantIndexer()),
+        neo4j_indexer=cast(Neo4jIndexer, FakeNeo4jIndexer()),
+        cache_invalidator=cast(CacheInvalidator, _NoopInvalidator()),
+    )
+
+    processed = await worker.process_batch(session=test_session, batch_size=10)
+    await test_session.flush()
+
+    assert processed == 0
+    dead_letters = await OutboxService.get_dead_letter_events(session=test_session, limit=10)
+    assert {row.event_id for row in dead_letters} == {
+        "evt_web_pending",
+        "evt_web_failed",
+        "evt_web_claimed_stale",
+    }
+    assert all("WEB_WRITE_BACK" in (row.last_error or "") for row in dead_letters)
+    # Subsequent batch must not reclaim dead-lettered rows
+    assert await worker.process_batch(session=test_session, batch_size=10) == 0
+

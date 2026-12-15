@@ -49,5 +49,7 @@ Thumbs.db
 
 # Scratch debug scripts
 *debug*.py
+.tmp/
+evals/perf_*.txt
 
 
