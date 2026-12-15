@@ -148,20 +148,7 @@ async def test_threads_crud_and_messages(client: AsyncClient) -> None:
     assert res.json()["status"] == "added"
     assert "eval_candidate_" in res.json()["golden_id"]
 
-    # 8. Regenerate message
-    res = await client.post(f"/api/v1/threads/{thread_id}/messages/{asst_msg_id_2}/regenerate")
-    assert res.status_code == 200
-    regen = res.json()
-    assert len(regen["generations"]) == 1  # 1 prior archived generation
-    assert regen["generations"][0]["content"] == turn2["content"]
-    # Archived generations keep their answer metadata too.
-    assert regen["generations"][0]["source"] in {"docs", "web", "model", "abstain"}
-    assert isinstance(regen["generations"][0]["answer_path"], list)
-    history_calls = getattr(query_route.get_orchestrator().query_history, "calls", [])
-    assert len(history_calls) == 3  # turn 1, turn 2, regenerate
-    assert regen["query_id"] == history_calls[2]["query_id"]
-
-    # 9. Get thread details
+    # 8. Get thread details
     res = await client.get(f"/api/v1/threads/{thread_id}")
     assert res.status_code == 200
     detail = res.json()
@@ -170,12 +157,12 @@ async def test_threads_crud_and_messages(client: AsyncClient) -> None:
     asst_messages = [m for m in detail["messages"] if m["role"] == "assistant"]
     assert asst_messages
     for msg in asst_messages:
-        assert msg["source"] in {"docs", "web", "model", "abstain"}
+        assert msg["source"] in {"docs", "model", "abstain"}
         assert isinstance(msg["answer_path"], list) and msg["answer_path"]
         assert isinstance(msg["top_score"], float)
         assert isinstance(msg["stage_timings_ms"], dict)
 
-    # 10. Delete thread
+    # 9. Delete thread
     res = await client.delete(f"/api/v1/threads/{thread_id}")
     assert res.status_code == 200
     assert res.json()["deleted"] is True
@@ -226,23 +213,6 @@ async def test_shared_member_sees_exact_redacted_answer_placeholder(
                     "retrieval_method": "vector",
                 }
             ],
-            generations=[
-                {
-                    "generation_id": "gen-private",
-                    "content": private_answer,
-                    "citations": [
-                        {
-                            "chunk_id": "chunk-private",
-                            "doc_id": "doc-private-alice",
-                            "text": private_answer,
-                            "score": 1.0,
-                            "retrieval_method": "vector",
-                        }
-                    ],
-                    "web_sources": [{"title": "CoreBanking note", "url": "https://example.test"}],
-                }
-            ],
-            web_sources=[{"title": "CoreBanking note", "url": "https://example.test"}],
             subgraph_nodes=["CoreBanking", "doc-private-alice"],
             answer_metadata={
                 "answer_scope": ACLScope.owner(OWNER_B).model_dump(mode="json"),
@@ -281,11 +251,7 @@ async def test_shared_member_sees_exact_redacted_answer_placeholder(
     assert shared_message["content"] == REDACTED_ANSWER
     assert shared_message["citations"] == []
     assert shared_message["subgraph_nodes"] == []
-    assert shared_message["web_sources"] == []
     assert shared_message["answer_path"] == []
-    assert all(generation["content"] == REDACTED_ANSWER for generation in shared_message["generations"])
-    assert all(generation["citations"] == [] for generation in shared_message["generations"])
-    assert all(generation["web_sources"] == [] for generation in shared_message["generations"])
 
     preview_response = await client.get("/api/v1/threads", headers={"X-Dev-User": "carol"})
     assert preview_response.status_code == 200

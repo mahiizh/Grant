@@ -8,7 +8,6 @@ import { StageStepper, PipelineStage } from "../features/StageStepper";
 import { EvidenceInspector, EvidenceChunk, SpanRecord } from "../features/EvidenceInspector";
 import { AnswerSourceBadge } from "../features/AnswerSourceBadge";
 import { PromptComposer, RetrievalMode } from "../features/PromptComposer";
-import { citationsForVersion } from "../lib/citations";
 import type { GraphLink, GraphNode } from "../types/graph";
 import {
   useThreads,
@@ -18,7 +17,6 @@ import {
   useDeleteThread,
   useMessageFeedback,
   useAddToGolden,
-  useRegenerateMessage,
   streamSendMessage,
   MessageItem,
   ThreadSummary,
@@ -31,13 +29,10 @@ import {
   ThumbsUp,
   ThumbsDown,
   BookmarkPlus,
-  RefreshCw,
   Pencil,
   Search,
   Plus,
   Trash2,
-  ChevronLeft,
-  ChevronRight,
   PanelLeftClose,
   PanelLeftOpen,
   MessageSquare,
@@ -117,7 +112,6 @@ export function AskPage() {
   const deleteThreadMutation = useDeleteThread();
   const feedbackMutation = useMessageFeedback();
   const addToGoldenMutation = useAddToGolden();
-  const regenerateMutation = useRegenerateMessage();
 
   // Selection & UI State
   const [selectedChunkId, setSelectedChunkId] = useState<number | null>(1);
@@ -127,9 +121,6 @@ export function AskPage() {
   const [searchFilter, setSearchFilter] = useState("");
   const [editingThreadId, setEditingThreadId] = useState<string | null>(null);
   const [editingTitleText, setEditingTitleText] = useState("");
-
-  // Version toggles for regenerated messages: messageId -> index
-  const [versionIndices, setVersionIndices] = useState<Record<string, number>>({});
 
   // Negative feedback dialog
   const [feedbackDialogMsgId, setFeedbackDialogMsgId] = useState<string | null>(null);
@@ -179,14 +170,9 @@ export function AskPage() {
     return assistantMsgs.length > 0 ? assistantMsgs[assistantMsgs.length - 1] : null;
   }, [activeThread, selectedMessageId, liveStreamingMessage]);
 
-  // The inspector must follow the generation selected in the version switcher,
-  // not always the newest answer's evidence.
-  const displayedVersionIndex = activeAsstMsg
-    ? versionIndices[activeAsstMsg.message_id] ?? 0
-    : 0;
-  const activeCitations = citationsForVersion(activeAsstMsg, displayedVersionIndex);
+  const activeCitations = activeAsstMsg?.citations ?? [];
 
-  // Map selected-generation citations to EvidenceChunk
+  // Map active assistant citations to EvidenceChunk
   const chunks: EvidenceChunk[] = useMemo(() => {
     return activeCitations.map((c, idx) => ({
       id: idx + 1,
@@ -206,7 +192,7 @@ export function AskPage() {
     if (!activeAsstMsg || !activeAsstMsg.pipeline_stages) return [];
     let elapsed = 0;
     return activeAsstMsg.pipeline_stages.map((st) => {
-      const dur = st.duration_ms || 20;
+      const dur = st.duration_ms ?? 0;
       const s: SpanRecord = {
         name: st.label,
         service:
@@ -222,7 +208,7 @@ export function AskPage() {
         startMs: elapsed,
         durationMs: dur,
         status: st.status === "completed" ? "ok" : st.status === "failed" ? "miss" : "hit",
-        meta: st.detail || `${dur}ms`,
+        meta: st.detail || (typeof st.duration_ms === "number" ? `${dur}ms` : "—"),
       };
       elapsed += dur;
       return s;
@@ -233,11 +219,7 @@ export function AskPage() {
   const subgraphData = useMemo(() => {
     const nodeMap = new Map<string, GraphNode>();
     const linkMap = new Map<string, GraphLink>();
-    const activeGen =
-      activeAsstMsg && displayedVersionIndex > 0
-        ? activeAsstMsg.generations?.[displayedVersionIndex - 1]
-        : activeAsstMsg;
-    const answerPath = (activeGen?.answer_path ?? activeAsstMsg?.answer_path ?? []) as string[];
+    const answerPath = (activeAsstMsg?.answer_path ?? []) as string[];
 
     const ensureNode = (id: string, kind: "entity" | "document", label?: string) => {
       if (!nodeMap.has(id)) {
@@ -303,7 +285,7 @@ export function AskPage() {
       links: Array.from(linkMap.values()),
       traversedPath: answerPath,
     };
-  }, [activeAsstMsg, displayedVersionIndex, activeCitations]);
+  }, [activeAsstMsg, activeCitations]);
 
   // Handle New Chat creation
   const handleCreateNewThread = async () => {
@@ -396,16 +378,15 @@ export function AskPage() {
       rewritten_query: query,
       route: mode,
       cache_status: "checking",
-      latency_ms: 0,
-      cost_usd: 0,
-      tokens: 0,
+      latency_ms: null,
+      cost_usd: null,
+      tokens: null,
       trace_id: null,
       citations: [],
       pipeline_stages: [
         { id: "condense", label: "Condensing query", status: "running" },
       ],
       subgraph_nodes: [],
-      generations: [],
       source_kind: "docs",
       query_id: null,
       answer_id: null,
@@ -525,19 +506,6 @@ export function AskPage() {
       });
     } catch {
       toast.error("Failed to add to golden dataset");
-    }
-  };
-
-  // Regenerate message
-  const handleRegenerate = async (msgId: string) => {
-    if (!activeThreadId) return;
-    try {
-      await regenerateMutation.mutateAsync({
-        threadId: activeThreadId,
-        messageId: msgId,
-      });
-    } catch {
-      toast.error("Failed to regenerate response");
     }
   };
 
@@ -870,28 +838,10 @@ export function AskPage() {
                     selectedMessageId === msg.message_id ||
                     (!selectedMessageId && idx === activeThread.messages.length - 1);
 
-                  // Version switcher logic
-                  const hasGenerations = msg.generations && msg.generations.length > 0;
-                  const currentVerIdx = versionIndices[msg.message_id] ?? 0;
-                  const totalVersions = (msg.generations?.length || 0) + 1;
-
-                  // Rendered version data
-                  const displayedContent =
-                    currentVerIdx === 0
-                      ? msg.content
-                      : msg.generations[currentVerIdx - 1]?.content || msg.content;
-                  const displayedCitations = citationsForVersion(msg, currentVerIdx);
-                  const displayedSourceKind =
-                    currentVerIdx === 0
-                      ? msg.source_kind
-                      : msg.generations[currentVerIdx - 1]?.source_kind || msg.source_kind;
-                  const displayedMetadata =
-                    currentVerIdx === 0 ? msg : msg.generations[currentVerIdx - 1];
-                  const displayedSource =
-                    displayedMetadata?.source ||
-                    (displayedSourceKind === "unverified"
-                      ? "model"
-                      : displayedSourceKind || "docs");
+                  const msgCitations = msg.citations ?? [];
+                  const msgSource =
+                    msg.source ||
+                    (msg.source_kind === "unverified" ? "model" : msg.source_kind || "docs");
 
                   const stages: PipelineStage[] = (msg.pipeline_stages || []).map((s) => ({
                     id: s.id,
@@ -941,8 +891,14 @@ export function AskPage() {
                         {stages.length > 0 && (
                           <StageStepper
                             stages={stages}
-                            totalLatencyMs={Math.round(msg.latency_ms || 450)}
-                            totalCostUsd={msg.cost_usd || 0.0028}
+                            totalLatencyMs={
+                              typeof msg.latency_ms === "number"
+                                ? Math.round(msg.latency_ms)
+                                : undefined
+                            }
+                            totalCostUsd={
+                              typeof msg.cost_usd === "number" ? msg.cost_usd : undefined
+                            }
                             isCollapsible={true}
                             defaultExpanded={false}
                           />
@@ -950,37 +906,37 @@ export function AskPage() {
 
                         {/* Answer Text Card with Citations */}
                         <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-xl p-4 text-xs sm:text-sm text-zinc-200 leading-relaxed space-y-3">
-                          {renderFormattedAnswer(displayedContent, displayedCitations)}
+                          {renderFormattedAnswer(msg.content, msgCitations)}
 
                           {/* Footer Actions & Metadata */}
                           <div className="pt-3 border-t border-zinc-800/60 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono select-none">
                             {/* Metadata Strip */}
                             <div className="flex flex-wrap items-center gap-2 text-zinc-400">
                               <AnswerSourceBadge
-                                sourceKind={displayedSourceKind}
+                                sourceKind={msg.source_kind}
                               />
 
                               <Badge variant="outline" className="text-[10px] font-mono border-zinc-800 text-zinc-300 bg-zinc-950">
-                                Source: {displayedSource}
+                                Source: {msgSource}
                               </Badge>
 
-                              {(displayedMetadata?.answer_path?.length || 0) > 0 && (
+                              {(msg.answer_path?.length || 0) > 0 && (
                                 <Badge variant="outline" className="text-[10px] font-mono border-zinc-800 text-zinc-300 bg-zinc-950">
-                                  Path: {displayedMetadata?.answer_path?.join("→")}
+                                  Path: {msg.answer_path?.join("→")}
                                 </Badge>
                               )}
 
-                              {typeof displayedMetadata?.top_score === "number" && (
+                              {typeof msg.top_score === "number" && (
                                 <Badge variant="outline" className="text-[10px] font-mono border-zinc-800 text-zinc-300 bg-zinc-950">
-                                  Top score: {displayedMetadata.top_score.toFixed(3)}
+                                  Top score: {msg.top_score.toFixed(3)}
                                 </Badge>
                               )}
 
                               {(() => {
                                 const routeBadge = getAnswerRouteBadge(
-                                  displayedMetadata?.route || msg.route,
-                                  displayedMetadata?.cache_status || msg.cache_status,
-                                  displayedSource
+                                  msg.route,
+                                  msg.cache_status,
+                                  msgSource
                                 );
                                 return (
                                   <Badge
@@ -992,62 +948,32 @@ export function AskPage() {
                                 );
                               })()}
 
-                              <span>{Math.round(msg.latency_ms || 450)}ms</span>
+                              <span>
+                                {typeof msg.latency_ms === "number"
+                                  ? `${Math.round(msg.latency_ms)}ms`
+                                  : "—"}
+                              </span>
                               <span>·</span>
-                              <span>${(msg.cost_usd || 0.0028).toFixed(4)}</span>
+                              <span>
+                                {typeof msg.cost_usd === "number"
+                                  ? `$${msg.cost_usd.toFixed(4)}`
+                                  : "—"}
+                              </span>
                               <span>·</span>
-                              <span>{msg.tokens || 310} tokens</span>
+                              <span>
+                                {typeof msg.tokens === "number" ? `${msg.tokens} tokens` : "—"}
+                              </span>
                             </div>
 
                             {/* Message Actions */}
                             <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
-                              {/* Version arrows if regenerated */}
-                              {hasGenerations && (
-                                <div className="flex items-center gap-1 mr-2 px-1.5 py-0.5 rounded border border-zinc-800 bg-zinc-950 text-[10px] font-mono text-zinc-400">
-                                  <button
-                                    onClick={() =>
-                                      setVersionIndices((prev) => ({
-                                        ...prev,
-                                        [msg.message_id]: (currentVerIdx - 1 + totalVersions) % totalVersions,
-                                      }))
-                                    }
-                                    className="p-0.5 hover:text-zinc-200"
-                                  >
-                                    <ChevronLeft className="h-3 w-3" />
-                                  </button>
-                                  <span>
-                                    {currentVerIdx + 1}/{totalVersions}
-                                  </span>
-                                  <button
-                                    onClick={() =>
-                                      setVersionIndices((prev) => ({
-                                        ...prev,
-                                        [msg.message_id]: (currentVerIdx + 1) % totalVersions,
-                                      }))
-                                    }
-                                    className="p-0.5 hover:text-zinc-200"
-                                  >
-                                    <ChevronRight className="h-3 w-3" />
-                                  </button>
-                                </div>
-                              )}
-
                               {/* Copy */}
                               <button
-                                onClick={() => handleCopy(displayedContent)}
+                                onClick={() => handleCopy(msg.content)}
                                 className="p-1.5 text-zinc-400 hover:text-zinc-200 rounded hover:bg-zinc-800/60 transition-colors"
                                 title="Copy answer"
                               >
                                 <Copy className="h-3.5 w-3.5" />
-                              </button>
-
-                              {/* Regenerate */}
-                              <button
-                                onClick={() => handleRegenerate(msg.message_id)}
-                                className="p-1.5 text-zinc-400 hover:text-amber-300 rounded hover:bg-zinc-800/60 transition-colors"
-                                title="Regenerate answer variation"
-                              >
-                                <RefreshCw className="h-3.5 w-3.5" />
                               </button>
 
                               {/* Feedback Up */}
@@ -1117,8 +1043,6 @@ export function AskPage() {
                           status: s.status as any,
                           detail: s.detail || "",
                         }))}
-                        totalLatencyMs={180}
-                        totalCostUsd={0.001}
                         isCollapsible={false}
                         defaultExpanded={true}
                       />

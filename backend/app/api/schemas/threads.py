@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Any, Literal
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -21,28 +21,6 @@ class PipelineStageItem(BaseModel):
     detail: str | None = None
 
 
-class MessageGeneration(BaseModel):
-    generation_id: str
-    content: str
-    rewritten_query: str | None = None
-    route: str | None = None
-    cache_status: str | None = None
-    latency_ms: float | None = None
-    cost_usd: float | None = None
-    tokens: int | None = None
-    trace_id: str | None = None
-    citations: list[CitationItem] = []
-    source_kind: Literal["docs", "unverified"] = "docs"
-    source: str = "docs"
-    answer_path: list[str] = Field(default_factory=list)
-    top_score: float = 0.0
-    stage_timings_ms: dict[str, float] = Field(default_factory=dict)
-    web_sources: list[dict[str, Any]] = Field(default_factory=list)
-    query_id: str | None = None
-    answer_id: str | None = None
-    created_at: datetime
-
-
 class MessageItem(BaseModel):
     message_id: str
     thread_id: str
@@ -61,13 +39,11 @@ class MessageItem(BaseModel):
     subgraph_nodes: list[str] = []
     feedback: str | None = None  # "up" | "down"
     feedback_note: str | None = None
-    generations: list[MessageGeneration] = []
     source_kind: Literal["docs", "unverified"] = "docs"
     source: str = "docs"
     answer_path: list[str] = Field(default_factory=list)
     top_score: float = 0.0
     stage_timings_ms: dict[str, float] = Field(default_factory=dict)
-    web_sources: list[dict[str, Any]] = Field(default_factory=list)
     query_id: str | None = None
     answer_id: str | None = None
     created_at: datetime

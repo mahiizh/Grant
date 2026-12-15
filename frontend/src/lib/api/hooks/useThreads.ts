@@ -21,27 +21,6 @@ interface PipelineStageItem {
   detail?: string;
 }
 
-interface MessageGeneration {
-  generation_id: string;
-  content: string;
-  rewritten_query?: string | null;
-  route?: string | null;
-  cache_status?: string | null;
-  latency_ms?: number | null;
-  cost_usd?: number | null;
-  tokens?: number | null;
-  trace_id?: string | null;
-  citations: CitationItem[];
-  source_kind?: AnswerSourceKind;
-  source?: "docs" | "model" | "abstain";
-  answer_path?: string[];
-  top_score?: number;
-  stage_timings_ms?: Record<string, number>;
-  query_id?: string | null;
-  answer_id?: string | null;
-  created_at: string;
-}
-
 export interface MessageItem {
   message_id: string;
   thread_id: string;
@@ -60,7 +39,6 @@ export interface MessageItem {
   subgraph_nodes: string[];
   feedback?: "up" | "down" | null;
   feedback_note?: string | null;
-  generations: MessageGeneration[];
   source_kind?: AnswerSourceKind;
   source?: "docs" | "model" | "abstain";
   answer_path?: string[];
@@ -232,23 +210,6 @@ export function useAddToGolden() {
     },
     onSuccess: (data) => {
       toast.success(`Saved candidate to golden dataset (${data.golden_id})`);
-    },
-  });
-}
-
-export function useRegenerateMessage() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: async ({ threadId, messageId }: { threadId: string; messageId: string }) => {
-      const res = await fetch(`${API_BASE_URL}/threads/${threadId}/messages/${messageId}/regenerate`, {
-        method: "POST",
-      });
-      if (!res.ok) throw new Error("Failed to regenerate response");
-      return (await res.json()) as MessageItem;
-    },
-    onSuccess: (_, vars) => {
-      qc.invalidateQueries({ queryKey: ["thread", vars.threadId] });
-      toast.success("New response variation generated");
     },
   });
 }

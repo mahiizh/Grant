@@ -24,9 +24,7 @@ async def get_overview_metrics() -> OverviewMetricsResponse:
     """Aggregated KPIs for the overview dashboard.
 
     Counts come from PostgreSQL/Qdrant/Neo4j, and latency/cache rates come from
-    recorded assistant messages. Metrics the pipeline does not measure (golden-set
-    accuracy, wrong-hit rate, cost per correct answer) are returned as ``None``
-    rather than fabricated constants.
+    recorded assistant messages.
     """
     async with get_session() as session:
         doc_count_res = await session.execute(select(func.count(DocumentRecord.doc_id)))

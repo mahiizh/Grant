@@ -347,7 +347,9 @@ export function DocumentsPage() {
                     </Badge>
                   </TableCell>
                   <TableCell className="text-right font-mono text-zinc-400 tabular-nums">
-                    {doc.size_kb ?? (doc as any).sizeKb ?? 32} KB
+                    {typeof (doc.size_kb ?? (doc as any).sizeKb) === "number"
+                      ? `${doc.size_kb ?? (doc as any).sizeKb} KB`
+                      : "—"}
                   </TableCell>
                   <TableCell className="text-right font-mono text-zinc-300 tabular-nums">
                     {doc.chunks}
@@ -459,19 +461,33 @@ export function DocumentsPage() {
                 <div className="flex items-center justify-between">
                   <span>Neo4j Entities:</span>
                   <span className="text-rose-400 font-semibold">
-                    -{impactData?.affected_entities?.length ?? deleteDoc.entities_extracted ?? (deleteDoc as any).entitiesExtracted ?? 5} entities
+                    {(() => {
+                      const val =
+                        impactData?.affected_entities?.length ??
+                        deleteDoc.entities_extracted ??
+                        (deleteDoc as any).entitiesExtracted;
+                      return typeof val === "number" ? `-${val} entities` : "—";
+                    })()}
                   </span>
                 </div>
                 <div className="flex items-center justify-between">
                   <span>Neo4j Relationships:</span>
                   <span className="text-rose-400 font-semibold">
-                    -{impactData?.affected_relations?.length ?? deleteDoc.relations_extracted ?? (deleteDoc as any).relationsExtracted ?? 8} links
+                    {(() => {
+                      const val =
+                        impactData?.affected_relations?.length ??
+                        deleteDoc.relations_extracted ??
+                        (deleteDoc as any).relationsExtracted;
+                      return typeof val === "number" ? `-${val} links` : "—";
+                    })()}
                   </span>
                 </div>
                 <div className="flex items-center justify-between border-t border-rose-500/20 pt-1">
                   <span>Redis Semantic Cache:</span>
                   <span className="text-amber-400 font-semibold">
-                    {Math.round((impactData?.blast_radius_score || 0.42) * 55)} queries invalidated
+                    {typeof impactData?.blast_radius_score === "number"
+                      ? `${Math.round(impactData.blast_radius_score * 55)} queries invalidated`
+                      : "—"}
                   </span>
                 </div>
               </div>

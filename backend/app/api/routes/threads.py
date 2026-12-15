@@ -21,7 +21,6 @@ from app.api.schemas.threads import (
     CitationItem,
     CreateThreadRequest,
     FeedbackRequest,
-    MessageGeneration,
     MessageItem,
     PipelineStageItem,
     SendMessageRequest,
@@ -110,7 +109,6 @@ def _redact_message_item(item: MessageItem) -> MessageItem:
     item.cache_status = None
     item.subgraph_nodes = []
     item.feedback_note = None
-    item.web_sources = []
     item.source_kind = "docs"
     item.source = "docs"
     item.answer_path = []
@@ -118,22 +116,6 @@ def _redact_message_item(item: MessageItem) -> MessageItem:
     item.stage_timings_ms = {}
     item.pipeline_stages = [
         stage.model_copy(update={"detail": None}) for stage in item.pipeline_stages
-    ]
-    item.generations = [
-        generation.model_copy(
-            update={
-                "content": REDACTED_ANSWER,
-                "rewritten_query": None,
-                "route": None,
-                "cache_status": None,
-                "citations": [],
-                "web_sources": [],
-                "answer_path": [],
-                "top_score": 0.0,
-                "stage_timings_ms": {},
-            }
-        )
-        for generation in item.generations
     ]
     return item
 
@@ -165,44 +147,6 @@ def _to_message_item(
         )
         for s in (record.pipeline_stages or [])
     ]
-    generations = [
-        MessageGeneration(
-            generation_id=g.get("generation_id", f"gen-{i}"),
-            content=g.get("content", ""),
-            rewritten_query=g.get("rewritten_query"),
-            route=g.get("route"),
-            cache_status=g.get("cache_status"),
-            latency_ms=g.get("latency_ms"),
-            cost_usd=g.get("cost_usd"),
-            tokens=g.get("tokens"),
-            trace_id=g.get("trace_id"),
-            source_kind=g.get("source_kind", "docs"),
-            source=str(g.get("source") or metadata.get("source") or "docs"),
-            answer_path=list(g.get("answer_path") or metadata.get("answer_path") or []),
-            top_score=float(g.get("top_score") or metadata.get("top_score") or 0.0),
-            stage_timings_ms=dict(
-                g.get("stage_timings_ms") or metadata.get("stage_timings_ms") or {}
-            ),
-            web_sources=list(g.get("web_sources", []) or []),
-            query_id=g.get("query_id"),
-            answer_id=g.get("answer_id"),
-            citations=[
-                CitationItem(
-                    chunk_id=c.get("chunk_id", ""),
-                    doc_id=c.get("doc_id", ""),
-                    text=c.get("text", ""),
-                    score=float(c.get("score", 0.0)),
-                    retrieval_method=c.get("retrieval_method", "vector"),
-                    path=c.get("path"),
-                )
-                for c in g.get("citations", [])
-            ],
-            created_at=datetime.fromisoformat(g["created_at"])
-            if isinstance(g.get("created_at"), str)
-            else (g.get("created_at") or datetime.now(UTC)),
-        )
-        for i, g in enumerate(record.generations or [])
-    ]
 
     item = MessageItem(
         message_id=record.message_id,
@@ -222,13 +166,11 @@ def _to_message_item(
         subgraph_nodes=record.subgraph_nodes or [],
         feedback=record.feedback,
         feedback_note=record.feedback_note,
-        generations=generations,
         source_kind=getattr(record, "source_kind", "docs") or "docs",
         source=str(metadata.get("source") or "docs"),
         answer_path=list(metadata.get("answer_path") or []),
         top_score=float(metadata.get("top_score") or 0.0),
         stage_timings_ms=dict(metadata.get("stage_timings_ms") or {}),
-        web_sources=list(record.web_sources or []),
         query_id=record.query_id,
         answer_id=record.answer_id,
         created_at=record.created_at,
@@ -1122,158 +1064,3 @@ async def add_to_golden_dataset(
         "file": str(candidate_file.name),
         "item": golden_item,
     }
-
-
-@router.post("/{thread_id}/messages/{msg_id}/regenerate", response_model=MessageItem)
-async def regenerate_message(
-    thread_id: str,
-    msg_id: str,
-    session: AsyncSession = Depends(get_db_session),
-    current_user: AuthenticatedUser = Depends(get_current_user),
-) -> MessageItem:
-    """Regenerate assistant response and archive prior generation."""
-    stmt = (
-        select(ThreadRecord)
-        .where(ThreadRecord.thread_id == thread_id)
-        .options(selectinload(ThreadRecord.messages))
-    )
-    result = await session.execute(stmt)
-    thread = result.scalar_one_or_none()
-    if not thread:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Thread '{thread_id}' not found")
-    _ensure_thread_access(thread, current_user)
-
-    asst_msg = next((m for m in thread.messages if m.message_id == msg_id), None)
-    if not asst_msg or asst_msg.role != "assistant":
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Assistant message '{msg_id}' not found",
-        )
-
-    idx = thread.messages.index(asst_msg)
-    user_query = asst_msg.raw_query
-    for i in range(idx - 1, -1, -1):
-        if thread.messages[i].role == "user":
-            user_query = thread.messages[i].content
-            break
-
-    if not user_query:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Cannot locate original user question for regeneration",
-        )
-
-    # Archive current generation
-    prior_gen = {
-        "generation_id": f"gen-{len(asst_msg.generations or []) + 1}",
-        "content": asst_msg.content,
-        "rewritten_query": asst_msg.rewritten_query,
-        "route": asst_msg.route,
-        "cache_status": asst_msg.cache_status,
-        "latency_ms": asst_msg.latency_ms,
-        "cost_usd": asst_msg.cost_usd,
-        "tokens": asst_msg.tokens,
-        "trace_id": asst_msg.trace_id,
-        "citations": asst_msg.citations,
-        "source_kind": asst_msg.source_kind,
-        "source": (getattr(asst_msg, "answer_metadata", None) or {}).get("source", "docs"),
-        "answer_path": list(
-            (getattr(asst_msg, "answer_metadata", None) or {}).get("answer_path") or []
-        ),
-        "top_score": float(
-            (getattr(asst_msg, "answer_metadata", None) or {}).get("top_score") or 0.0
-        ),
-        "stage_timings_ms": dict(
-            (getattr(asst_msg, "answer_metadata", None) or {}).get("stage_timings_ms") or {}
-        ),
-        "web_sources": list(asst_msg.web_sources or []),
-        "query_id": asst_msg.query_id,
-        "answer_id": asst_msg.answer_id,
-        "created_at": asst_msg.created_at.isoformat(),
-    }
-    existing_gens = list(asst_msg.generations or [])
-    existing_gens.append(prior_gen)
-
-    # History up to the message
-    history = [
-        {"role": m.role, "content": m.content}
-        for m in thread.messages[:idx]
-        if m.role in ("user", "assistant")
-    ]
-
-    orchestrator = get_orchestrator()
-    scope = _thread_acl_scope(thread)
-
-    try:
-        state = await run_with_ask_budget(
-            orchestrator.run(
-                query=user_query,
-                acl_scope=scope,
-                thread_id=thread_id,
-                thread_history=history,
-                owner_user_id=current_user.user_id,
-                is_admin=current_user.is_admin,
-                answer_policy="grounded_only",
-                force_regenerate=True,
-                record_history=True,
-            )
-        )
-    except AskBudgetExceededError as exc:
-        log_server_error(logger, exc, operation="thread turn", trace_id=new_error_trace_id())
-        raise HTTPException(
-            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
-            detail=public_error_payload(PublicErrorCode.ASK_BUDGET_EXCEEDED),
-        ) from exc
-
-    rewritten = state.get("rewritten_query", user_query)
-    route = state.get("route", "vector")
-    is_cached = state.get("is_cached", False)
-    cache_status = "hit" if is_cached else "miss"
-    latency = float(state.get("latency_ms", 130.0))
-    cost = float(state.get("cost_usd", 0.00045))
-    raw_tokens = state.get("tokens")
-    tokens: int = int(raw_tokens) if isinstance(raw_tokens, (int, float, str)) else 320
-    trace_id = state.get("trace_id", f"tr-{uuid.uuid4().hex[:8]}")
-    answer = state.get("answer", "")
-    raw_evidence = state.get("evidence", [])
-    source_kind = state.get("source_kind", "docs")
-    web_sources = list(state.get("web_sources", []) or [])
-    query_id = state.get("query_id")
-    answer_id = state.get("answer_id")
-    metadata = _thread_answer_metadata(
-        state, thread_scope=scope, owner_user_id=current_user.user_id
-    )
-
-    citations = [
-        {
-            "evidence_id": ev.evidence_id or f"ev_{ev.chunk_id}",
-            "chunk_id": ev.chunk_id,
-            "doc_id": ev.doc_id,
-            "text": ev.text,
-            "score": round(float(ev.score), 4),
-            "retrieval_method": ev.retrieval_method,
-            "path": ev.path,
-        }
-        for ev in raw_evidence
-    ]
-
-    asst_msg.content = answer
-    asst_msg.rewritten_query = rewritten
-    asst_msg.route = route
-    asst_msg.cache_status = cache_status
-    asst_msg.latency_ms = latency
-    asst_msg.cost_usd = cost
-    asst_msg.tokens = tokens
-    asst_msg.trace_id = trace_id
-    asst_msg.citations = citations
-    asst_msg.generations = existing_gens
-    asst_msg.subgraph_nodes = [str(c["chunk_id"]) for c in citations[:4]]
-    asst_msg.source_kind = source_kind
-    asst_msg.answer_metadata = metadata
-    asst_msg.web_sources = web_sources
-    asst_msg.query_id = query_id
-    asst_msg.answer_id = answer_id
-
-    await session.flush()
-    await session.refresh(asst_msg)
-    return _to_message_item(asst_msg, current_user, scope)

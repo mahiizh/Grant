@@ -210,21 +210,14 @@ async def run_reconciliation(repair: bool = False, dry_run: bool = False) -> int
             doc_missing_entities = expected_entities - actual_entities
             doc_ghost_entities = actual_entities - expected_entities
 
-            if any(
-                (
-                    doc_missing_chunks,
-                    doc_ghost_chunks,
-                    doc_stale_chunks,
-                    doc_missing_entities,
-                    doc_ghost_entities,
-                )
-            ):
+            if any((doc_missing_chunks, doc_ghost_chunks, doc_stale_chunks)):
                 drifted_docs.add(doc_id)
                 missing_chunks.update(doc_missing_chunks)
                 ghost_chunks.update(doc_ghost_chunks)
                 stale_checksum_chunks.update(doc_stale_chunks)
-                missing_doc_entities.update(doc_missing_entities)
-                ghost_doc_entities.update(doc_ghost_entities)
+            # Entity-level drift is report-only and must not trigger doc repair.
+            missing_doc_entities.update(doc_missing_entities)
+            ghost_doc_entities.update(doc_ghost_entities)
 
         ghost_qdrant_doc_ids = set(qdrant_by_doc) - set(documents)
         ghost_neo4j_doc_ids = neo4j_document_ids - set(documents)
@@ -245,29 +238,36 @@ async def run_reconciliation(repair: bool = False, dry_run: bool = False) -> int
         print(f"  Missing Qdrant chunks:      {len(missing_chunks)}")
         print(f"  Ghost Qdrant chunks:        {len(ghost_chunks | qdrant_chunk_ids_without_doc)}")
         print(f"  Stale Qdrant checksums:     {len(stale_checksum_chunks)}")
-        print(f"  Missing Neo4j doc entities: {len(missing_doc_entities)}")
-        print(f"  Ghost Neo4j doc entities:   {len(ghost_doc_entities)}")
+        print(f"  Missing Neo4j doc entities: {len(missing_doc_entities)} (report-only)")
+        print(f"  Ghost Neo4j doc entities:   {len(ghost_doc_entities)} (report-only)")
         print(f"  Ghost Qdrant documents:     {len(ghost_qdrant_doc_ids)}")
         print(f"  Ghost Neo4j documents:      {len(ghost_neo4j_doc_ids)}")
-        print(f"  Missing Neo4j entities:     {len(missing_neo4j_entities)}")
-        print(f"  Ghost Neo4j entities:       {len(ghost_neo4j_entities)}")
-        print(f"  Missing Qdrant entities:    {len(missing_qdrant_entities)}")
-        print(f"  Ghost Qdrant entities:      {len(ghost_qdrant_entities)}")
+        print(f"  Missing Neo4j entities:     {len(missing_neo4j_entities)} (report-only)")
+        print(f"  Ghost Neo4j entities:       {len(ghost_neo4j_entities)} (report-only)")
+        print(f"  Missing Qdrant entities:    {len(missing_qdrant_entities)} (report-only)")
+        print(f"  Ghost Qdrant entities:      {len(ghost_qdrant_entities)} (report-only)")
         print("-" * 60)
 
-        has_drift = bool(
-            drifted_docs
-            or ghost_qdrant_doc_ids
-            or ghost_neo4j_doc_ids
-            or qdrant_chunk_ids_without_doc
+        has_entity_drift = bool(
+            missing_doc_entities
+            or ghost_doc_entities
             or missing_neo4j_entities
             or ghost_neo4j_entities
             or missing_qdrant_entities
             or ghost_qdrant_entities
         )
+        has_drift = bool(
+            drifted_docs
+            or ghost_qdrant_doc_ids
+            or ghost_neo4j_doc_ids
+            or qdrant_chunk_ids_without_doc
+        )
 
         if not has_drift:
-            print("[SUCCESS] Zero drift detected across all stores.")
+            if has_entity_drift:
+                print("[INFO] Entity drift reported (report-only; no repair performed).")
+            else:
+                print("[SUCCESS] Zero drift detected across all stores.")
             return 0
 
         if dry_run:

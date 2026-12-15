@@ -982,7 +982,7 @@
           "metrics"
         ],
         "summary": "Get Overview Metrics",
-        "description": "Aggregated KPIs for the overview dashboard.\n\nCounts come from PostgreSQL/Qdrant/Neo4j, and latency/cache rates come from\nrecorded assistant messages. Metrics the pipeline does not measure (golden-set\naccuracy, wrong-hit rate, cost per correct answer) are returned as ``None``\nrather than fabricated constants.",
+        "description": "Aggregated KPIs for the overview dashboard.\n\nCounts come from PostgreSQL/Qdrant/Neo4j, and latency/cache rates come from\nrecorded assistant messages.",
         "operationId": "get_overview_metrics_api_v1_metrics_overview_get",
         "responses": {
           "200": {
@@ -1567,74 +1567,6 @@
                   "type": "object",
                   "additionalProperties": true,
                   "title": "Response Add To Golden Dataset Api V1 Threads  Thread Id  Messages  Msg Id  Golden Post"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/threads/{thread_id}/messages/{msg_id}/regenerate": {
-      "post": {
-        "tags": [
-          "threads"
-        ],
-        "summary": "Regenerate Message",
-        "description": "Regenerate assistant response and archive prior generation.",
-        "operationId": "regenerate_message_api_v1_threads__thread_id__messages__msg_id__regenerate_post",
-        "parameters": [
-          {
-            "name": "thread_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Thread Id"
-            }
-          },
-          {
-            "name": "msg_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Msg Id"
-            }
-          },
-          {
-            "name": "X-Dev-User",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/MessageItem"
                 }
               }
             }
@@ -2834,178 +2766,6 @@
         "type": "object",
         "title": "LivenessResponse"
       },
-      "MessageGeneration": {
-        "properties": {
-          "generation_id": {
-            "type": "string",
-            "title": "Generation Id"
-          },
-          "content": {
-            "type": "string",
-            "title": "Content"
-          },
-          "rewritten_query": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Rewritten Query"
-          },
-          "route": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Route"
-          },
-          "cache_status": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Cache Status"
-          },
-          "latency_ms": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Latency Ms"
-          },
-          "cost_usd": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Cost Usd"
-          },
-          "tokens": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Tokens"
-          },
-          "trace_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Trace Id"
-          },
-          "citations": {
-            "items": {
-              "$ref": "#/components/schemas/CitationItem"
-            },
-            "type": "array",
-            "title": "Citations",
-            "default": []
-          },
-          "source_kind": {
-            "type": "string",
-            "enum": [
-              "docs",
-              "unverified"
-            ],
-            "title": "Source Kind",
-            "default": "docs"
-          },
-          "source": {
-            "type": "string",
-            "title": "Source",
-            "default": "docs"
-          },
-          "answer_path": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Answer Path"
-          },
-          "top_score": {
-            "type": "number",
-            "title": "Top Score",
-            "default": 0.0
-          },
-          "stage_timings_ms": {
-            "additionalProperties": {
-              "type": "number"
-            },
-            "type": "object",
-            "title": "Stage Timings Ms"
-          },
-          "web_sources": {
-            "items": {
-              "additionalProperties": true,
-              "type": "object"
-            },
-            "type": "array",
-            "title": "Web Sources"
-          },
-          "query_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Query Id"
-          },
-          "answer_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Answer Id"
-          },
-          "created_at": {
-            "type": "string",
-            "format": "date-time",
-            "title": "Created At"
-          }
-        },
-        "type": "object",
-        "required": [
-          "generation_id",
-          "content",
-          "created_at"
-        ],
-        "title": "MessageGeneration"
-      },
       "MessageItem": {
         "properties": {
           "message_id": {
@@ -3158,14 +2918,6 @@
             ],
             "title": "Feedback Note"
           },
-          "generations": {
-            "items": {
-              "$ref": "#/components/schemas/MessageGeneration"
-            },
-            "type": "array",
-            "title": "Generations",
-            "default": []
-          },
           "source_kind": {
             "type": "string",
             "enum": [
@@ -3198,14 +2950,6 @@
             },
             "type": "object",
             "title": "Stage Timings Ms"
-          },
-          "web_sources": {
-            "items": {
-              "additionalProperties": true,
-              "type": "object"
-            },
-            "type": "array",
-            "title": "Web Sources"
           },
           "query_id": {
             "anyOf": [
@@ -3263,17 +3007,6 @@
             "type": "integer",
             "title": "Relations Indexed"
           },
-          "golden_set_accuracy": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Golden Set Accuracy"
-          },
           "p95_latency_ms": {
             "anyOf": [
               {
@@ -3295,28 +3028,6 @@
               }
             ],
             "title": "Cache Hit Rate"
-          },
-          "cache_wrong_hit_rate": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Cache Wrong Hit Rate"
-          },
-          "cost_per_correct_answer_usd": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Cost Per Correct Answer Usd"
           },
           "unverified_facts_pending": {
             "type": "integer",

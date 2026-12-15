@@ -210,3 +210,17 @@ def test_paired_difference_metrics_are_retrieval_first() -> None:
         metrics = diff_metrics(judge_enabled=judge_enabled)
         assert "answer_f1" not in metrics
         assert "answer_accuracy" not in metrics
+
+
+def test_deepeval_is_opt_in_and_not_imported_on_runner_load() -> None:
+    """Importing evaluation modules does not eagerly import DeepEval."""
+    import sys
+
+    from app.core.config import Settings
+    from app.evaluation import judge as judge_mod
+    from app.evaluation import runner as runner_mod
+
+    assert Settings().EVAL_JUDGE_ENABLED is False
+    assert judge_mod is not None and runner_mod is not None
+    assert "deepeval" not in sys.modules
+

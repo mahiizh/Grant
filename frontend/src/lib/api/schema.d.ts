@@ -332,9 +332,7 @@ export interface paths {
          * @description Aggregated KPIs for the overview dashboard.
          *
          *     Counts come from PostgreSQL/Qdrant/Neo4j, and latency/cache rates come from
-         *     recorded assistant messages. Metrics the pipeline does not measure (golden-set
-         *     accuracy, wrong-hit rate, cost per correct answer) are returned as ``None``
-         *     rather than fabricated constants.
+         *     recorded assistant messages.
          */
         get: operations["get_overview_metrics_api_v1_metrics_overview_get"];
         put?: never;
@@ -475,26 +473,6 @@ export interface paths {
          * @description Export thread turn question, answer, and citations into candidate evaluation dataset.
          */
         post: operations["add_to_golden_dataset_api_v1_threads__thread_id__messages__msg_id__golden_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/threads/{thread_id}/messages/{msg_id}/regenerate": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Regenerate Message
-         * @description Regenerate assistant response and archive prior generation.
-         */
-        post: operations["regenerate_message_api_v1_threads__thread_id__messages__msg_id__regenerate_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1026,67 +1004,6 @@ export interface components {
              */
             status: string;
         };
-        /** MessageGeneration */
-        MessageGeneration: {
-            /** Generation Id */
-            generation_id: string;
-            /** Content */
-            content: string;
-            /** Rewritten Query */
-            rewritten_query?: string | null;
-            /** Route */
-            route?: string | null;
-            /** Cache Status */
-            cache_status?: string | null;
-            /** Latency Ms */
-            latency_ms?: number | null;
-            /** Cost Usd */
-            cost_usd?: number | null;
-            /** Tokens */
-            tokens?: number | null;
-            /** Trace Id */
-            trace_id?: string | null;
-            /**
-             * Citations
-             * @default []
-             */
-            citations: components["schemas"]["CitationItem"][];
-            /**
-             * Source Kind
-             * @default docs
-             * @enum {string}
-             */
-            source_kind: "docs" | "unverified";
-            /**
-             * Source
-             * @default docs
-             */
-            source: string;
-            /** Answer Path */
-            answer_path?: string[];
-            /**
-             * Top Score
-             * @default 0
-             */
-            top_score: number;
-            /** Stage Timings Ms */
-            stage_timings_ms?: {
-                [key: string]: number;
-            };
-            /** Web Sources */
-            web_sources?: {
-                [key: string]: unknown;
-            }[];
-            /** Query Id */
-            query_id?: string | null;
-            /** Answer Id */
-            answer_id?: string | null;
-            /**
-             * Created At
-             * Format: date-time
-             */
-            created_at: string;
-        };
         /** MessageItem */
         MessageItem: {
             /** Message Id */
@@ -1133,11 +1050,6 @@ export interface components {
             /** Feedback Note */
             feedback_note?: string | null;
             /**
-             * Generations
-             * @default []
-             */
-            generations: components["schemas"]["MessageGeneration"][];
-            /**
              * Source Kind
              * @default docs
              * @enum {string}
@@ -1159,10 +1071,6 @@ export interface components {
             stage_timings_ms?: {
                 [key: string]: number;
             };
-            /** Web Sources */
-            web_sources?: {
-                [key: string]: unknown;
-            }[];
             /** Query Id */
             query_id?: string | null;
             /** Answer Id */
@@ -1183,16 +1091,10 @@ export interface components {
             entities_indexed: number;
             /** Relations Indexed */
             relations_indexed: number;
-            /** Golden Set Accuracy */
-            golden_set_accuracy?: number | null;
             /** P95 Latency Ms */
             p95_latency_ms?: number | null;
             /** Cache Hit Rate */
             cache_hit_rate?: number | null;
-            /** Cache Wrong Hit Rate */
-            cache_wrong_hit_rate?: number | null;
-            /** Cost Per Correct Answer Usd */
-            cost_per_correct_answer_usd?: number | null;
             /** Unverified Facts Pending */
             unverified_facts_pending: number;
         };
@@ -2357,40 +2259,6 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    regenerate_message_api_v1_threads__thread_id__messages__msg_id__regenerate_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                "X-Dev-User"?: string | null;
-            };
-            path: {
-                thread_id: string;
-                msg_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MessageItem"];
                 };
             };
             /** @description Validation Error */

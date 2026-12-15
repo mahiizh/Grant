@@ -8,14 +8,15 @@ The judge is deliberately *not* DeepEval's hosted model. Every call goes through
 :class:`app.llm.gateway.ModelGateway`, so the judge shares the run budget, the
 on-disk cache, and the retry/backoff policy with the pipeline under test.
 
-DeepEval is imported at module import time because it is a hard dependency of
-this module. Its pydantic settings reject an empty ``LITELLM_API_BASE`` (the
-repo's ``.env`` ships it blank), so a harmless placeholder is installed just for
-the import and removed immediately afterwards. The placeholder must not survive:
-LiteLLM reads the same variable, and ``app.core.config`` caches its settings, so
-leaving it set would route real judge calls to a localhost proxy that does not
-exist. The judge model itself is the local wrapper below and is never contacted
-through the placeholder.
+DeepEval is optional (``[project.optional-dependencies].eval``) and is loaded lazily
+only when :class:`AnswerJudge` is constructed (via ``--judge`` or
+``EVAL_JUDGE_ENABLED=true``). Its pydantic settings reject an empty
+``LITELLM_API_BASE`` (the repo's ``.env`` ships it blank), so a harmless
+placeholder is installed just for the import and removed immediately afterwards.
+The placeholder must not survive: LiteLLM reads the same variable, and
+``app.core.config`` caches its settings, so leaving it set would route real
+judge calls to a localhost proxy that does not exist. The judge model itself is
+the local wrapper below and is never contacted through the placeholder.
 """
 
 from __future__ import annotations
@@ -48,10 +49,19 @@ def _deepeval_settings_guard() -> Iterator[None]:
             os.environ.pop("LITELLM_API_BASE", None)
 
 
-with _deepeval_settings_guard():
-    from deepeval.metrics import GEval  # noqa: E402
-    from deepeval.models import DeepEvalBaseLLM  # noqa: E402
-    from deepeval.test_case import LLMTestCase, SingleTurnParams  # noqa: E402
+def _import_deepeval() -> tuple[Any, Any, Any, Any]:
+    """Lazily import DeepEval judge primitives only when --judge is enabled."""
+    try:
+        with _deepeval_settings_guard():
+            from deepeval.metrics import GEval  # noqa: E402
+            from deepeval.models import DeepEvalBaseLLM  # noqa: E402
+            from deepeval.test_case import LLMTestCase, SingleTurnParams  # noqa: E402
+    except ImportError as exc:  # pragma: no cover - optional dependency guard
+        raise RuntimeError(
+            "DeepEval judge is opt-in and not installed. Install with "
+            "`uv sync --extra eval` and pass `--judge` to run LLM-as-a-judge."
+        ) from exc
+    return GEval, DeepEvalBaseLLM, LLMTestCase, SingleTurnParams
 
 DEFAULT_JUDGE_THRESHOLD = 0.5
 
@@ -110,15 +120,15 @@ class JudgeVerdict:
         }
 
 
-class GatewayJudgeModel(DeepEvalBaseLLM):
-    """Adapt :class:`ModelGateway` to the DeepEval judge interface."""
+class _GatewayModelAdapter:
+    """Adapt :class:`ModelGateway` to DeepEval's base LLM contract."""
 
     def __init__(self, gateway: ModelGateway, model_name: str) -> None:
         self.gateway = gateway
         self._model_name = model_name
         self.name = model_name
 
-    def load_model(self, *args: Any, **kwargs: Any) -> GatewayJudgeModel:
+    def load_model(self, *args: Any, **kwargs: Any) -> _GatewayModelAdapter:
         return self
 
     def get_model_name(self, *args: Any, **kwargs: Any) -> str:
@@ -137,6 +147,33 @@ class GatewayJudgeModel(DeepEvalBaseLLM):
             ) from exc
 
 
+def build_gateway_judge_model(
+    gateway: ModelGateway,
+    model_name: str,
+    base_cls: type[Any],
+) -> Any:
+    """Create a DeepEvalBaseLLM subclass delegating all completions to ``gateway``."""
+
+    class GatewayJudgeModel(base_cls):  # type: ignore[valid-type, misc]
+        def __init__(self) -> None:
+            self._adapter = _GatewayModelAdapter(gateway, model_name)
+            self.name = model_name
+
+        def load_model(self, *args: Any, **kwargs: Any) -> Any:
+            return self
+
+        def get_model_name(self, *args: Any, **kwargs: Any) -> str:
+            return self._adapter.get_model_name(*args, **kwargs)
+
+        async def a_generate(self, prompt: str, schema: Any = None, **kwargs: Any) -> str:
+            return await self._adapter.a_generate(prompt, schema=schema, **kwargs)
+
+        def generate(self, prompt: str, schema: Any = None, **kwargs: Any) -> str:
+            return self._adapter.generate(prompt, schema=schema, **kwargs)
+
+    return GatewayJudgeModel()
+
+
 class AnswerJudge:
     """Score answers for correctness and faithfulness with two GEval metrics."""
 
@@ -146,34 +183,38 @@ class AnswerJudge:
         model_name: str | None = None,
         threshold: float = DEFAULT_JUDGE_THRESHOLD,
     ) -> None:
+        geval_cls, base_llm_cls, test_case_cls, params_cls = _import_deepeval()
+        self._GEval = geval_cls
+        self._LLMTestCase = test_case_cls
+        self._SingleTurnParams = params_cls
         self.gateway = gateway
         self.model_name = model_name or gateway.default_model
         self.threshold = threshold
-        self.model = GatewayJudgeModel(gateway, self.model_name)
+        self.model = build_gateway_judge_model(gateway, self.model_name, base_llm_cls)
 
-    def _correctness_metric(self) -> GEval:
-        return GEval(
+    def _correctness_metric(self) -> Any:
+        return self._GEval(
             name="Answer Correctness",
             criteria=CORRECTNESS_CRITERIA,
             evaluation_steps=CORRECTNESS_STEPS,
             evaluation_params=[
-                SingleTurnParams.INPUT,
-                SingleTurnParams.ACTUAL_OUTPUT,
-                SingleTurnParams.EXPECTED_OUTPUT,
+                self._SingleTurnParams.INPUT,
+                self._SingleTurnParams.ACTUAL_OUTPUT,
+                self._SingleTurnParams.EXPECTED_OUTPUT,
             ],
             model=self.model,
             threshold=self.threshold,
         )
 
-    def _faithfulness_metric(self) -> GEval:
-        return GEval(
+    def _faithfulness_metric(self) -> Any:
+        return self._GEval(
             name="Answer Faithfulness",
             criteria=FAITHFULNESS_CRITERIA,
             evaluation_steps=FAITHFULNESS_STEPS,
             evaluation_params=[
-                SingleTurnParams.INPUT,
-                SingleTurnParams.ACTUAL_OUTPUT,
-                SingleTurnParams.RETRIEVAL_CONTEXT,
+                self._SingleTurnParams.INPUT,
+                self._SingleTurnParams.ACTUAL_OUTPUT,
+                self._SingleTurnParams.RETRIEVAL_CONTEXT,
             ],
             model=self.model,
             threshold=self.threshold,
@@ -189,7 +230,7 @@ class AnswerJudge:
     ) -> JudgeVerdict:
         """Judge one answer. Judge failures are recorded, never raised."""
         reference = expected_answer or ABSTENTION_REFERENCE
-        test_case = LLMTestCase(
+        test_case = self._LLMTestCase(
             input=question,
             actual_output=answer,
             expected_output=reference,

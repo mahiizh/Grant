@@ -1,13 +1,10 @@
 import { Card, CardHeader, CardContent } from "../components/ui/card";
-import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { useNavigate } from "react-router-dom";
 import {
   FileText,
-  ShieldCheck,
   Clock,
   Zap,
-  Coins,
   CheckCircle2,
   ArrowRight,
   Sparkles,
@@ -15,14 +12,14 @@ import {
 import { useOverviewMetrics } from "../lib/api/hooks/useMetrics";
 import { QueryState } from "../components/ui/QueryState";
 
-const NOT_MEASURED = "Not measured";
+const MISSING_METRIC = "—";
 
 function isUnmeasured(value: number | null | undefined): value is null | undefined {
   return value === null || value === undefined;
 }
 
 function percent(value: number | null | undefined): string {
-  return isUnmeasured(value) ? NOT_MEASURED : `${(value * 100).toFixed(1)}%`;
+  return isUnmeasured(value) ? MISSING_METRIC : `${(value * 100).toFixed(1)}%`;
 }
 
 export function OverviewPage() {
@@ -62,8 +59,8 @@ export function OverviewPage() {
         data={metrics}
         onRetry={() => refetch()}
         loadingSkeleton={
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {Array.from({ length: 6 }).map((_, i) => (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+            {Array.from({ length: 4 }).map((_, i) => (
               <div key={i} className="h-32 rounded-xl bg-zinc-900/60 border border-zinc-800/80 animate-pulse" />
             ))}
           </div>
@@ -80,18 +77,9 @@ export function OverviewPage() {
               target: "/documents",
             },
             {
-              title: "Golden-Set Accuracy",
-              value: percent(data.golden_set_accuracy),
-              subtext: isUnmeasured(data.golden_set_accuracy)
-                ? "No recorded accuracy available"
-                : "Latest recorded evaluation run",
-              icon: ShieldCheck,
-              color: "text-emerald-400",
-            },
-            {
               title: "P95 Pipeline Latency",
               value: isUnmeasured(data.p95_latency_ms)
-                ? NOT_MEASURED
+                ? MISSING_METRIC
                 : `${data.p95_latency_ms} ms`,
               subtext: isUnmeasured(data.p95_latency_ms)
                 ? "No completed queries recorded yet"
@@ -109,15 +97,6 @@ export function OverviewPage() {
               color: "text-emerald-400",
             },
             {
-              title: "Cost Per Correct Answer",
-              value: isUnmeasured(data.cost_per_correct_answer_usd)
-                ? NOT_MEASURED
-                : `$${data.cost_per_correct_answer_usd!.toFixed(4)}`,
-              subtext: "The pipeline does not persist per-answer cost",
-              icon: Coins,
-              color: "text-emerald-400",
-            },
-            {
               title: "Unverified Facts Pending",
               value: `${data.unverified_facts_pending} Claims`,
               subtext: "Chunks whose provenance is not marked verified",
@@ -127,7 +106,7 @@ export function OverviewPage() {
           ];
 
           return (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
               {kpis.map((kpi) => {
                 const Icon = kpi.icon;
 
@@ -153,11 +132,6 @@ export function OverviewPage() {
                       </div>
                       <div className="flex items-center justify-between text-[11px] font-mono pt-1 border-t border-zinc-800/60">
                         <span className="text-zinc-500 truncate max-w-[220px]">{kpi.subtext}</span>
-                        {kpi.value === NOT_MEASURED && (
-                          <Badge variant="outline" className="text-[9px] shrink-0 border-zinc-800 text-zinc-500">
-                            No data
-                          </Badge>
-                        )}
                       </div>
                     </CardContent>
                   </Card>

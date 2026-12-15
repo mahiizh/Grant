@@ -6,11 +6,7 @@ class OverviewMetricsResponse(BaseModel):
     chunks_indexed: int
     entities_indexed: int
     relations_indexed: int
-    # ``None`` means the pipeline does not measure the value. Clients must render
-    # an empty state instead of treating it as zero.
-    golden_set_accuracy: float | None = None
+    # ``None`` means no qualifying assistant messages have been recorded yet.
     p95_latency_ms: int | None = None
     cache_hit_rate: float | None = None
-    cache_wrong_hit_rate: float | None = None
-    cost_per_correct_answer_usd: float | None = None
     unverified_facts_pending: int

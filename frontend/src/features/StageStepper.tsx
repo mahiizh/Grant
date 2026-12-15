@@ -20,8 +20,8 @@ export interface StageStepperProps {
 
 export function StageStepper({
   stages,
-  totalLatencyMs = 618,
-  totalCostUsd = 0.0031,
+  totalLatencyMs,
+  totalCostUsd,
   isCollapsible = true,
   defaultExpanded = false,
 }: StageStepperProps) {
@@ -61,10 +61,10 @@ export function StageStepper({
 
         <div className="flex items-center gap-2 shrink-0">
           <Badge variant="outline" className="text-[10px] font-mono border-emerald-500/30 text-emerald-400 bg-emerald-500/10 py-0">
-            {totalLatencyMs}ms
+            {typeof totalLatencyMs === "number" ? `${totalLatencyMs}ms` : "—"}
           </Badge>
           <Badge variant="outline" className="text-[10px] font-mono border-amber-500/30 text-amber-400 bg-amber-500/10 py-0">
-            ${totalCostUsd.toFixed(4)}
+            {typeof totalCostUsd === "number" ? `$${totalCostUsd.toFixed(4)}` : "—"}
           </Badge>
 
           {isCollapsible && (
