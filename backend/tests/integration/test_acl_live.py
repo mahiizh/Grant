@@ -5,25 +5,24 @@ they never depend on a bundled demo corpus or on the developer's dev database.
 """
 
 from collections.abc import AsyncGenerator, Sequence
-from typing import Any
 
 import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select
 
+from app.api.routes.query import get_orchestrator, set_orchestrator
 from app.core.acl import ACLScope
 from app.core.auth import AuthenticatedUser
 from app.core.config import get_settings
 from app.db.models import DocumentRecord
 from app.db.postgres import DocumentRepository, get_session, init_db
+from app.domain import Evidence
 from app.domain.ids import generate_doc_id
 from app.graph.retrievers import GraphRetriever
 from app.indexing.neo4j_indexer import Neo4jIndexer
 from app.indexing.outbox_worker import OutboxWorker
 from app.ingestion.pipeline import IngestionPipeline
-from app.api.routes.query import get_orchestrator, set_orchestrator
-from app.domain import Evidence
 from app.main import app
 from app.orchestration.workflow import RAGOrchestrator
 from app.retrieval.dense import DenseRetriever
@@ -239,24 +238,16 @@ async def test_neo4j_cypher_acl_does_not_leak(acl_corpus: dict[str, str]) -> Non
         assert await graph.search_entities("Analytics Beacon", filter_criteria=alice) == []
         assert any(
             e["id"] == SHARED_ENTITY_ID
-            for e in await graph.search_entities(
-                "Analytics Beacon", filter_criteria=alice_shared
-            )
+            for e in await graph.search_entities("Analytics Beacon", filter_criteria=alice_shared)
         )
 
+        assert await graph.find_path("Public Beacon", "Zara Okafor", filter_criteria=bob) is None
         assert (
-            await graph.find_path("Public Beacon", "Zara Okafor", filter_criteria=bob) is None
-        )
-        assert (
-            await graph.find_path(
-                "Zara Okafor", "Analytics Beacon", filter_criteria=alice_shared
-            )
+            await graph.find_path("Zara Okafor", "Analytics Beacon", filter_criteria=alice_shared)
             is not None
         )
 
-        bob_evidence = await graph.retrieve_path_evidence(
-            [PUBLIC_ENTITY_ID], filter_criteria=bob
-        )
+        bob_evidence = await graph.retrieve_path_evidence([PUBLIC_ENTITY_ID], filter_criteria=bob)
         _assert_private_doc_hidden({item.doc_id for item in bob_evidence})
     finally:
         await graph.close()
@@ -310,47 +301,59 @@ async def test_query_hybrid_endpoint_does_not_leak(acl_corpus: dict[str, str]) -
 @pytest.mark.integration
 @pytest.mark.asyncio
 async def test_graph_endpoints_do_not_leak(acl_corpus: dict[str, str]) -> None:
-    """`/graph` and `/graph/path` must not expose owner-private nodes to Bob."""
+    """`/graph/groups` and `/graph/search` must not expose owner-private nodes to Bob."""
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         bob_resp = await client.get(
-            "/api/v1/graph",
-            params={"limit": 1000},
+            "/api/v1/graph/groups",
             headers={"X-Dev-User": "bob"},
         )
         assert bob_resp.status_code == 200
-        bob_names: list[dict[str, Any]] = bob_resp.json()["nodes"]
-        bob_names = {node["name"] for node in bob_names}
+        bob_names: set[str] = set()
+        for grp in bob_resp.json()["groups"]:
+            detail = await client.get(
+                f"/api/v1/graph/groups/{grp['group_id']}",
+                params={"limit": 500},
+                headers={"X-Dev-User": "bob"},
+            )
+            assert detail.status_code == 200
+            for node in detail.json()["nodes"]:
+                bob_names.add(node["name"])
         assert "Zara Okafor" not in bob_names
         assert "Analytics Beacon" not in bob_names
         # Non-vacuity: Bob still sees the public subgraph.
         assert "Public Beacon" in bob_names
 
         alice_resp = await client.get(
-            "/api/v1/graph",
-            params={"scope": "shared-analytics", "limit": 1000},
+            "/api/v1/graph/groups",
+            params={"scope": "shared-analytics"},
             headers={"X-Dev-User": "alice"},
         )
         assert alice_resp.status_code == 200
-        alice_names = {node["name"] for node in alice_resp.json()["nodes"]}
+        alice_names: set[str] = set()
+        for grp in alice_resp.json()["groups"]:
+            detail = await client.get(
+                f"/api/v1/graph/groups/{grp['group_id']}",
+                params={"scope": "shared-analytics", "limit": 500},
+                headers={"X-Dev-User": "alice"},
+            )
+            assert detail.status_code == 200
+            for node in detail.json()["nodes"]:
+                alice_names.add(node["name"])
         assert "Zara Okafor" in alice_names
         assert "Analytics Beacon" in alice_names
 
-        bob_path = await client.get(
-            "/api/v1/graph/path",
-            params={"from": "Public Beacon", "to": "Zara Okafor"},
+        bob_search = await client.get(
+            "/api/v1/graph/search",
+            params={"q": "Zara Okafor"},
             headers={"X-Dev-User": "bob"},
         )
-        assert bob_path.status_code == 200
-        assert bob_path.json()["found"] is False
+        assert bob_search.status_code == 200
+        assert all(hit["name"] != "Zara Okafor" for hit in bob_search.json()["results"])
 
-        alice_path = await client.get(
-            "/api/v1/graph/path",
-            params={
-                "from": "Zara Okafor",
-                "to": "Analytics Beacon",
-                "scope": "shared-analytics",
-            },
+        alice_search = await client.get(
+            "/api/v1/graph/search",
+            params={"q": "Zara Okafor", "scope": "shared-analytics"},
             headers={"X-Dev-User": "alice"},
         )
-        assert alice_path.status_code == 200
-        assert alice_path.json()["found"] is True
+        assert alice_search.status_code == 200
+        assert any(hit["name"] == "Zara Okafor" for hit in alice_search.json()["results"])

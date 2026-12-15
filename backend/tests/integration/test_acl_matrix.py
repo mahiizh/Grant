@@ -149,17 +149,27 @@ async def _dense_doc_ids(query: str, filter_criteria: RetrievalFilter) -> set[st
 
 
 async def _visible_entity_names(username: str, scope: str | None = None) -> set[str]:
-    params: dict[str, Any] = {"limit": 1000}
+    params: dict[str, Any] = {}
     if scope:
         params["scope"] = scope
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         resp = await client.get(
-            "/api/v1/graph",
+            "/api/v1/graph/groups",
             params=params,
             headers={"X-Dev-User": username},
         )
-    assert resp.status_code == 200
-    return {str(node["name"]) for node in resp.json()["nodes"]}
+        assert resp.status_code == 200
+        names: set[str] = set()
+        for group in resp.json()["groups"]:
+            detail = await client.get(
+                f"/api/v1/graph/groups/{group['group_id']}",
+                params={**params, "limit": 500},
+                headers={"X-Dev-User": username},
+            )
+            assert detail.status_code == 200
+            for node in detail.json()["nodes"]:
+                names.add(str(node["name"]))
+    return names
 
 
 async def _public_answer_control() -> dict[str, Any]:
@@ -226,9 +236,7 @@ async def acl_positive_controls(acl_matrix: Any) -> dict[str, Any]:
     public_answer = await _public_answer_control()
     controls = {
         "bob_owner_docs": await _dense_doc_ids(POSITIVE_SEARCH_QUERY, _filter("bob")),
-        "bob_shared_docs": await _dense_doc_ids(
-            POSITIVE_SEARCH_QUERY, _filter("bob", GROUP_G)
-        ),
+        "bob_shared_docs": await _dense_doc_ids(POSITIVE_SEARCH_QUERY, _filter("bob", GROUP_G)),
         "alice_docs": await _dense_doc_ids(POSITIVE_SEARCH_QUERY, _filter("alice")),
         "bob_entities": await _visible_entity_names("bob", GROUP_G),
         "public_answer": public_answer["answer"],
@@ -363,14 +371,11 @@ async def _add_private_edge_between_public_entities() -> None:
 async def _visible_degree(entity_id: str) -> int:
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         resp = await client.get(
-            "/api/v1/graph",
-            params={"limit": 1000},
+            f"/api/v1/graph/neighbors/{entity_id}",
             headers={"X-Dev-User": "bob"},
         )
     assert resp.status_code == 200
-    nodes = [n for n in resp.json()["nodes"] if n.get("id") == entity_id]
-    assert len(nodes) == 1, f"expected exactly one visible node {entity_id!r}"
-    return int(nodes[0]["degree"])
+    return int(resp.json()["total_neighbors"])
 
 
 # --- #1: ACL at every hop -------------------------------------------------
@@ -582,7 +587,7 @@ async def test_public_entity_must_not_expose_private_alias(
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         resp = await client.get(
-            f"/api/v1/graph/nodes/{entity_id}/neighbors",
+            f"/api/v1/graph/neighbors/{entity_id}",
             headers={"X-Dev-User": "bob"},
         )
     assert resp.status_code == 200

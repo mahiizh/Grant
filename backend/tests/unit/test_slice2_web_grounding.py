@@ -7,7 +7,6 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-from app.api.routes.graph import _with_source_kind
 from app.core.acl import ACLScope
 from app.core.config import get_settings
 from app.db.models import Base, DocumentRecord
@@ -19,7 +18,6 @@ from app.graph.retrievers import GraphRetriever as RealGraphRetriever
 from app.history.service import QueryHistory
 from app.indexing import Neo4jIndexer, OutboxWorker, QdrantIndexer
 from app.orchestration.workflow import NOT_FOUND_MARKER, RAGOrchestrator
-from app.retrieval.filters import RetrievalFilter
 from app.retrieval.hybrid import HybridRetriever as RealHybridRetriever
 from app.web_grounding.web import WebPage
 from app.web_grounding import web_ingest as web_ingest_module
@@ -789,15 +787,6 @@ def test_web_markdown_is_sanitized_before_persistence() -> None:
     assert "<script>" not in cleaned
     assert "[filtered]" in cleaned
     assert "Before" in cleaned and "After" in cleaned
-
-
-def test_graph_source_kind_filter_is_parameterized() -> None:
-    filter_criteria = RetrievalFilter(acl_scope=ACLScope.public())
-    predicate, params = filter_criteria.to_cypher_predicate("n")
-    filtered = _with_source_kind(predicate, params, "n", "web")
-    assert "$source_kind" in filtered
-    assert "n.source_kinds" in filtered
-    assert params["source_kind"] == "web"
 
 
 @pytest.mark.anyio

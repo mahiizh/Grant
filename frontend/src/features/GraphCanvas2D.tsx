@@ -11,13 +11,16 @@ export interface GraphCanvas2DProps {
   colorBy: "type" | "tier";
   selectedNodeId: string | null;
   onSelectNode: (node: GraphNode) => void;
+  onExpandNeighbors?: (node: GraphNode) => void;
   activePath: string[] | null;
   highlightedPathNodes: Set<string>;
   zoomToTrigger: number;
-  onFindPathRequest?: (sourceId: string) => void;
+  /** Always render relation labels on edges (e.g. Answer Evidence Inspector). Hovering an edge always reveals its relation label. */
+  showEdgeLabels?: boolean;
 }
 
 const TYPE_COLORS: Record<string, string> = {
+  group: "#6366F1",
   mechanism: "#F59E0B",
   database: "#38BDF8",
   person: "#8B5CF6",
@@ -35,6 +38,7 @@ const TIER_COLORS: Record<number, string> = {
 };
 
 const GLYPH_MAP: Record<string, string> = {
+  group: "G",
   mechanism: "M",
   database: "D",
   person: "P",
@@ -45,37 +49,42 @@ const GLYPH_MAP: Record<string, string> = {
   entity: "E",
 };
 
+function getNodeRadius(node: GraphNode & { val?: number }): number {
+  if (node.node_kind === "group") {
+    return Math.max(13, Math.min(34, 10 + Math.sqrt(node.size || 1) * 4));
+  }
+  if (typeof node.val === "number" && node.val > 0) return node.val;
+  const deg = node.weighted_degree ?? node.degree ?? 1;
+  return Math.max(5, Math.min(13, 5 + Math.sqrt(deg) * 1.4));
+}
+
 export function GraphCanvas2D({
   nodes,
   links,
   colorBy,
   selectedNodeId,
   onSelectNode,
+  onExpandNeighbors,
   activePath,
   highlightedPathNodes,
   zoomToTrigger,
-  onFindPathRequest,
+  showEdgeLabels = false,
 }: GraphCanvas2DProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const fgRef = useRef<ForceGraphMethods | undefined>(undefined);
-  const { theme, canvasTheme } = useApp();
+  const { theme } = useApp();
   const [dimensions, setDimensions] = useState({ width: 800, height: 500 });
   const [hoverNode, setHoverNode] = useState<GraphNode | null>(null);
-
-  // Hidden nodes state (e.g. from context menu)
+  const [hoverLink, setHoverLink] = useState<GraphLink | null>(null);
   const [hiddenNodeIds, setHiddenNodeIds] = useState<Set<string>>(new Set());
-
-  // Right-click context menu state
   const [contextMenu, setContextMenu] = useState<{
     node: GraphNode;
     position: { x: number; y: number };
   } | null>(null);
 
-  // Canvas background color (Item 5)
-  const isLightCanvas = canvasTheme === "match" && theme === "light";
+  const isLightCanvas = theme === "light";
   const canvasBg = isLightCanvas ? "#f8fafc" : "#09090b";
 
-  // Filter out hidden nodes
   const visibleNodes = useMemo(() => {
     if (hiddenNodeIds.size === 0) return nodes;
     return nodes.filter((n) => !hiddenNodeIds.has(n.id));
@@ -84,25 +93,25 @@ export function GraphCanvas2D({
   const visibleLinks = useMemo(() => {
     if (hiddenNodeIds.size === 0) return links;
     return links.filter((l) => {
-      const s = typeof l.source === "object" ? (l.source as any).id : l.source;
-      const t = typeof l.target === "object" ? (l.target as any).id : l.target;
+      const s = typeof l.source === "object" ? (l.source as GraphNode).id : l.source;
+      const t = typeof l.target === "object" ? (l.target as GraphNode).id : l.target;
       return !hiddenNodeIds.has(s) && !hiddenNodeIds.has(t);
     });
   }, [links, hiddenNodeIds]);
 
-  // Referentially stable graph data (Item 2)
-  const stableGraphData = useMemo(() => ({
-    nodes: visibleNodes,
-    links: visibleLinks,
-  }), [visibleNodes, visibleLinks]);
+  const stableGraphData = useMemo(
+    () => ({
+      nodes: visibleNodes,
+      links: visibleLinks,
+    }),
+    [visibleNodes, visibleLinks]
+  );
 
-  // Reduced motion preference
   const prefersReducedMotion = useMemo(
     () => window.matchMedia("(prefers-reduced-motion: reduce)").matches,
     []
   );
 
-  // ResizeObserver for canvas dimensions
   useEffect(() => {
     if (!containerRef.current) return;
     const updateSize = () => {
@@ -120,7 +129,6 @@ export function GraphCanvas2D({
     return () => observer.disconnect();
   }, []);
 
-  // Pause animation when hidden or off-screen (Item 2)
   useEffect(() => {
     if (!containerRef.current) return;
 
@@ -152,7 +160,6 @@ export function GraphCanvas2D({
     };
   }, []);
 
-  // Set of active path links
   const activePathLinkKeys = useMemo(() => {
     const keys = new Set<string>();
     if (!activePath || activePath.length < 2) return keys;
@@ -166,15 +173,14 @@ export function GraphCanvas2D({
     return keys;
   }, [activePath]);
 
-  // Set of neighbor node IDs for hovered node
   const hoverNeighbors = useMemo(() => {
     const neighbors = new Set<string>();
     if (!hoverNode) return neighbors;
     neighbors.add(hoverNode.id);
 
     visibleLinks.forEach((l) => {
-      const srcId = typeof l.source === "object" ? (l.source as any).id : l.source;
-      const tgtId = typeof l.target === "object" ? (l.target as any).id : l.target;
+      const srcId = typeof l.source === "object" ? (l.source as GraphNode).id : l.source;
+      const tgtId = typeof l.target === "object" ? (l.target as GraphNode).id : l.target;
       if (srcId === hoverNode.id) neighbors.add(tgtId);
       if (tgtId === hoverNode.id) neighbors.add(srcId);
     });
@@ -182,34 +188,42 @@ export function GraphCanvas2D({
     return neighbors;
   }, [hoverNode, visibleLinks]);
 
-  // Zoom to fit on engine stop
-  const handleEngineStop = useCallback(() => {
-    if (fgRef.current) {
-      fgRef.current.zoomToFit(prefersReducedMotion ? 0 : 600, 30);
-    }
-  }, [prefersReducedMotion]);
+  const focusNodeIfPositioned = useCallback(
+    (nodeId: string | null) => {
+      if (!nodeId || !fgRef.current) return false;
+      const n = visibleNodes.find((node) => node.id === nodeId) as (GraphNode & { x?: number; y?: number }) | undefined;
+      if (n && typeof n.x === "number" && typeof n.y === "number") {
+        fgRef.current.centerAt(n.x, n.y, prefersReducedMotion ? 0 : 700);
+        fgRef.current.zoom(2.0, prefersReducedMotion ? 0 : 700);
+        return true;
+      }
+      return false;
+    },
+    [visibleNodes, prefersReducedMotion]
+  );
 
-  // Programmatic zoom trigger
+  const handleEngineStop = useCallback(() => {
+    if (!fgRef.current) return;
+    if (!focusNodeIfPositioned(selectedNodeId)) {
+      fgRef.current.zoomToFit(prefersReducedMotion ? 0 : 500, 36);
+    }
+  }, [selectedNodeId, focusNodeIfPositioned, prefersReducedMotion]);
+
   useEffect(() => {
     if (zoomToTrigger > 0 && fgRef.current) {
-      fgRef.current.zoomToFit(prefersReducedMotion ? 0 : 600, 30);
+      fgRef.current.zoomToFit(prefersReducedMotion ? 0 : 500, 36);
     }
   }, [zoomToTrigger, prefersReducedMotion]);
 
-  // Focus on selected node
   useEffect(() => {
-    if (selectedNodeId && fgRef.current) {
-      const n = visibleNodes.find((node) => node.id === selectedNodeId);
-      if (n && (n as any).x !== undefined && (n as any).y !== undefined) {
-        fgRef.current.centerAt((n as any).x, (n as any).y, prefersReducedMotion ? 0 : 800);
-        fgRef.current.zoom(2.2, prefersReducedMotion ? 0 : 800);
-      }
-    }
-  }, [selectedNodeId, visibleNodes, prefersReducedMotion]);
+    focusNodeIfPositioned(selectedNodeId);
+  }, [selectedNodeId, focusNodeIfPositioned]);
 
-  // Helper to determine node color
   const getNodeColor = useCallback(
     (node: GraphNode): string => {
+      if (node.node_kind === "group") {
+        return "#6366F1";
+      }
       if (colorBy === "tier") {
         return TIER_COLORS[node.tier || 1] || "#38BDF8";
       }
@@ -218,7 +232,6 @@ export function GraphCanvas2D({
     [colorBy]
   );
 
-  // Background dot-grid pattern via onRenderFramePre
   const handleRenderFramePre = useCallback(
     (ctx: CanvasRenderingContext2D) => {
       const transform = ctx.getTransform();
@@ -245,79 +258,89 @@ export function GraphCanvas2D({
     [isLightCanvas]
   );
 
-  // Custom node painting with crisp borders and strict glow budget
   const paintNode = useCallback(
     (node: any, ctx: CanvasRenderingContext2D, globalScale: number) => {
+      const isGroup = node.node_kind === "group";
       const isSelected = selectedNodeId === node.id;
       const isHovered = hoverNode?.id === node.id;
       const isPathNode = highlightedPathNodes.has(node.id);
       const isDimmed = hoverNode !== null && !hoverNeighbors.has(node.id);
 
       const color = getNodeColor(node);
-      const radius = node.val || 6;
+      const radius = getNodeRadius(node);
       const screenRadius = radius * globalScale;
 
       ctx.save();
-
       if (isDimmed) {
-        ctx.globalAlpha = 0.15;
+        ctx.globalAlpha = 0.18;
       }
 
-      // Glow ONLY on hover, selected, or active path
       if (isHovered || isSelected || isPathNode) {
         ctx.shadowColor = isPathNode ? "#F59E0B" : isSelected ? "#38BDF8" : color;
-        ctx.shadowBlur = isSelected ? 24 : isHovered ? 18 : 14;
+        ctx.shadowBlur = isSelected ? 22 : isHovered ? 16 : 14;
       } else {
         ctx.shadowBlur = 0;
       }
 
-      // Core Circle
+      // Node fill
       ctx.beginPath();
       ctx.arc(node.x, node.y, radius, 0, 2 * Math.PI, false);
-      ctx.fillStyle = isPathNode ? "#F59E0B" : color;
+      if (isGroup) {
+        ctx.fillStyle = isLightCanvas ? "rgba(99, 102, 241, 0.18)" : "rgba(99, 102, 241, 0.28)";
+      } else {
+        ctx.fillStyle = isPathNode ? "#F59E0B" : color;
+      }
       ctx.fill();
 
-      // Crisp 1px border
-      ctx.lineWidth = (isSelected || isPathNode ? 2 : 1) / globalScale;
+      // Node border
+      ctx.lineWidth = (isGroup || isSelected || isPathNode ? 2 : 1) / globalScale;
       ctx.strokeStyle = isSelected
         ? "#FFFFFF"
         : isPathNode
         ? "#FDE68A"
+        : isGroup
+        ? "#818CF8"
         : isLightCanvas
         ? "rgba(0, 0, 0, 0.3)"
         : "rgba(255, 255, 255, 0.25)";
       ctx.stroke();
 
-      // Draw node glyph letter inside circle
+      // Inside badge: member count for groups, glyph for entities/docs
       if (screenRadius > 5) {
         ctx.shadowBlur = 0;
-        const glyph = GLYPH_MAP[node.type] || "•";
-        const glyphSize = Math.max(radius * 0.9, 3);
-        ctx.font = `600 ${glyphSize}px Inter, sans-serif`;
+        const innerText = isGroup ? String(node.size ?? 0) : GLYPH_MAP[node.type] || "•";
+        const glyphSize = Math.max(isGroup ? radius * 0.68 : radius * 0.9, 3);
+        ctx.font = `700 ${glyphSize}px Inter, sans-serif`;
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
-        ctx.fillStyle = isPathNode ? "#09090b" : "#FFFFFF";
-        ctx.fillText(glyph, node.x, node.y);
+        ctx.fillStyle = isGroup
+          ? isLightCanvas
+            ? "#312E81"
+            : "#E0E7FF"
+          : isPathNode
+          ? "#09090b"
+          : "#FFFFFF";
+        ctx.fillText(innerText, node.x, node.y);
       }
 
       ctx.shadowBlur = 0;
 
-      // Draw label
+      // Groups always show labels so top-level topics are readable immediately
       const shouldDrawLabel =
-        (globalScale > 1.2 && screenRadius > 4) || isHovered || isSelected || isPathNode;
+        isGroup || (globalScale > 1.1 && screenRadius > 4) || isHovered || isSelected || isPathNode;
 
       if (shouldDrawLabel && !isDimmed) {
         const label = node.name;
-        const fontSize = Math.max(10 / globalScale, 3);
-        ctx.font = `${fontSize}px Inter, sans-serif`;
+        const fontSize = Math.max((isGroup ? 11 : 10) / globalScale, 3);
+        ctx.font = `${isGroup ? "600" : "400"} ${fontSize}px Inter, sans-serif`;
         ctx.textAlign = "center";
         ctx.textBaseline = "top";
 
         const textWidth = ctx.measureText(label).width;
-        const padding = 2 / globalScale;
+        const padding = 2.5 / globalScale;
         const bgY = node.y + radius + 3 / globalScale;
 
-        ctx.fillStyle = isLightCanvas ? "rgba(255, 255, 255, 0.9)" : "rgba(9, 9, 11, 0.85)";
+        ctx.fillStyle = isLightCanvas ? "rgba(255, 255, 255, 0.92)" : "rgba(9, 9, 11, 0.88)";
         ctx.fillRect(
           node.x - textWidth / 2 - padding,
           bgY - padding,
@@ -328,8 +351,16 @@ export function GraphCanvas2D({
         ctx.fillStyle = isPathNode
           ? "#F59E0B"
           : isSelected
-          ? (isLightCanvas ? "#09090b" : "#FFFFFF")
-          : (isLightCanvas ? "#18181b" : "#E4E4E7");
+          ? isLightCanvas
+            ? "#09090b"
+            : "#FFFFFF"
+          : isGroup
+          ? isLightCanvas
+            ? "#1E1B4B"
+            : "#C7D2FE"
+          : isLightCanvas
+          ? "#18181b"
+          : "#E4E4E7";
         ctx.fillText(label, node.x, bgY);
       }
 
@@ -338,7 +369,61 @@ export function GraphCanvas2D({
     [selectedNodeId, hoverNode, hoverNeighbors, highlightedPathNodes, getNodeColor, isLightCanvas]
   );
 
-  // Link directional particles
+  const paintLinkLabel = useCallback(
+    (link: any, ctx: CanvasRenderingContext2D, globalScale: number) => {
+      const src = typeof link.source === "object" ? link.source : null;
+      const tgt = typeof link.target === "object" ? link.target : null;
+      if (!src || !tgt || typeof src.x !== "number" || typeof tgt.x !== "number") return;
+
+      const srcId = src.id;
+      const tgtId = tgt.id;
+      const isPathLink = activePathLinkKeys.has(`${srcId}->${tgtId}`);
+      const isHoveredLink = hoverLink === link;
+
+      if (!showEdgeLabels && !isHoveredLink && !isPathLink) return;
+
+      const rawRelation = String(link.relation || "RELATED");
+      const weight = link.weight ?? link.count;
+      const label =
+        rawRelation === "INTER_GROUP" && weight
+          ? `${weight} links`
+          : weight && weight > 1
+          ? `${rawRelation} (${weight})`
+          : rawRelation;
+
+      const midX = (src.x + tgt.x) / 2;
+      const midY = (src.y + tgt.y) / 2;
+      const fontSize = Math.max(9 / globalScale, 3.2);
+
+      ctx.save();
+      ctx.font = `600 ${fontSize}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      const textWidth = ctx.measureText(label).width;
+      const padX = 3 / globalScale;
+      const padY = 2 / globalScale;
+
+      ctx.fillStyle = isLightCanvas ? "rgba(255, 255, 255, 0.94)" : "rgba(9, 9, 11, 0.92)";
+      ctx.fillRect(
+        midX - textWidth / 2 - padX,
+        midY - fontSize / 2 - padY,
+        textWidth + padX * 2,
+        fontSize + padY * 2
+      );
+
+      ctx.fillStyle = isPathLink
+        ? "#F59E0B"
+        : isHoveredLink
+        ? "#38BDF8"
+        : isLightCanvas
+        ? "#334155"
+        : "#CBD5E1";
+      ctx.fillText(label, midX, midY);
+      ctx.restore();
+    },
+    [activePathLinkKeys, hoverLink, showEdgeLabels, isLightCanvas]
+  );
+
   const getLinkParticles = useCallback(
     (link: any) => {
       if (prefersReducedMotion) return 0;
@@ -349,36 +434,49 @@ export function GraphCanvas2D({
     [activePathLinkKeys, prefersReducedMotion]
   );
 
-  // Link color with provenance tier encoding
   const getLinkColor = useCallback(
     (link: any) => {
       const srcId = typeof link.source === "object" ? link.source.id : link.source;
       const tgtId = typeof link.target === "object" ? link.target.id : link.target;
       const isPathLink = activePathLinkKeys.has(`${srcId}->${tgtId}`);
       if (isPathLink) return "#F59E0B";
+      if (hoverLink === link) return "#38BDF8";
 
       if (hoverNode) {
         if (hoverNeighbors.has(srcId) && hoverNeighbors.has(tgtId)) {
-          return isLightCanvas ? "rgba(0, 0, 0, 0.6)" : "rgba(255, 255, 255, 0.6)";
+          return isLightCanvas ? "rgba(0, 0, 0, 0.6)" : "rgba(255, 255, 255, 0.65)";
         }
-        return isLightCanvas ? "rgba(0, 0, 0, 0.04)" : "rgba(255, 255, 255, 0.02)";
+        return isLightCanvas ? "rgba(0, 0, 0, 0.05)" : "rgba(255, 255, 255, 0.03)";
+      }
+
+      if (link.relation === "INTER_GROUP") {
+        return isLightCanvas ? "rgba(99, 102, 241, 0.45)" : "rgba(129, 140, 248, 0.48)";
       }
 
       const tier = link.tier || 1;
-      if (tier === 3) return "rgba(245, 158, 11, 0.4)";
-      if (tier === 2) return isLightCanvas ? "rgba(0, 0, 0, 0.12)" : "rgba(255, 255, 255, 0.15)";
+      if (tier === 3) return "rgba(245, 158, 11, 0.42)";
+      if (tier === 2) return isLightCanvas ? "rgba(0, 0, 0, 0.14)" : "rgba(255, 255, 255, 0.18)";
       return isLightCanvas ? "rgba(0, 0, 0, 0.25)" : "rgba(255, 255, 255, 0.35)";
     },
-    [activePathLinkKeys, hoverNode, hoverNeighbors, isLightCanvas]
+    [activePathLinkKeys, hoverLink, hoverNode, hoverNeighbors, isLightCanvas]
   );
 
   const getLinkWidth = useCallback(
     (link: any) => {
       const srcId = typeof link.source === "object" ? link.source.id : link.source;
       const tgtId = typeof link.target === "object" ? link.target.id : link.target;
-      return activePathLinkKeys.has(`${srcId}->${tgtId}`) ? 2.5 : (link.tier === 1 ? 1.5 : 1.0);
+      if (activePathLinkKeys.has(`${srcId}->${tgtId}`)) return 2.8;
+      if (hoverLink === link) return 2.4;
+      if (link.relation === "INTER_GROUP") {
+        const w = Number(link.weight ?? link.count ?? 1);
+        return Math.min(5.5, 1 + Math.log1p(w) * 1.15);
+      }
+      if (typeof link.count === "number" && link.count > 1) {
+        return Math.min(3.5, 1 + Math.log1p(link.count) * 0.7);
+      }
+      return link.tier === 1 ? 1.5 : 1.0;
     },
-    [activePathLinkKeys]
+    [activePathLinkKeys, hoverLink]
   );
 
   const getLinkLineDash = useCallback(
@@ -386,22 +484,17 @@ export function GraphCanvas2D({
       const srcId = typeof link.source === "object" ? link.source.id : link.source;
       const tgtId = typeof link.target === "object" ? link.target.id : link.target;
       if (activePathLinkKeys.has(`${srcId}->${tgtId}`)) return null;
-      return link.tier === 3 ? [3, 3] : null;
+      return link.tier === 3 && link.relation !== "INTER_GROUP" ? [3, 3] : null;
     },
     [activePathLinkKeys]
   );
 
-  // Context Menu handlers
   const handleExpandNeighbors = (node: GraphNode) => {
-    onSelectNode(node);
-    toast.info(`Focused neighborhood of ${node.name}`);
-  };
-
-  const handleFindPathFromHere = (node: GraphNode) => {
-    if (onFindPathRequest) {
-      onFindPathRequest(node.id);
+    if (onExpandNeighbors) {
+      onExpandNeighbors(node);
     } else {
-      toast.info(`Selected ${node.name} as path source`);
+      onSelectNode(node);
+      toast.info(`Focused neighborhood of ${node.name}`);
     }
   };
 
@@ -438,17 +531,20 @@ export function GraphCanvas2D({
         nodePointerAreaPaint={(node: any, color, ctx) => {
           ctx.fillStyle = color;
           ctx.beginPath();
-          ctx.arc(node.x, node.y, (node.val || 6) + 4, 0, 2 * Math.PI, false);
+          ctx.arc(node.x, node.y, getNodeRadius(node) + 4, 0, 2 * Math.PI, false);
           ctx.fill();
         }}
         linkColor={getLinkColor}
         linkWidth={getLinkWidth}
         linkLineDash={getLinkLineDash}
+        linkCanvasObjectMode={() => "after"}
+        linkCanvasObject={paintLinkLabel}
         linkDirectionalParticles={getLinkParticles}
         linkDirectionalParticleSpeed={0.006}
         linkDirectionalParticleWidth={3}
         linkDirectionalParticleColor={() => "#FDE68A"}
         onNodeHover={(node: any) => setHoverNode(node || null)}
+        onLinkHover={(link: any) => setHoverLink(link || null)}
         onNodeClick={(node: any) => onSelectNode(node)}
         onNodeRightClick={(node: any, event: MouseEvent) => {
           event.preventDefault();
@@ -463,14 +559,12 @@ export function GraphCanvas2D({
         d3VelocityDecay={0.4}
       />
 
-      {/* Right-click Context Menu */}
       {contextMenu && (
         <NodeContextMenu
           node={contextMenu.node}
           position={contextMenu.position}
           onClose={() => setContextMenu(null)}
           onExpandNeighbors={handleExpandNeighbors}
-          onFindPathFromHere={handleFindPathFromHere}
           onHideNode={handleHideNode}
           onPinNode={handlePinNode}
         />

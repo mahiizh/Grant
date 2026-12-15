@@ -2,11 +2,11 @@ import { useEffect, useRef } from "react";
 import { GraphNode } from "../types/graph";
 import {
   Maximize2,
-  Route,
   EyeOff,
   Pin,
   Copy,
   FileText,
+  MessageSquare,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useNavigate } from "react-router-dom";
@@ -16,7 +16,6 @@ export interface NodeContextMenuProps {
   position: { x: number; y: number };
   onClose: () => void;
   onExpandNeighbors: (node: GraphNode) => void;
-  onFindPathFromHere: (node: GraphNode) => void;
   onHideNode: (node: GraphNode) => void;
   onPinNode: (node: GraphNode) => void;
 }
@@ -26,7 +25,6 @@ export function NodeContextMenu({
   position,
   onClose,
   onExpandNeighbors,
-  onFindPathFromHere,
   onHideNode,
   onPinNode,
 }: NodeContextMenuProps) {
@@ -90,13 +88,13 @@ export function NodeContextMenu({
 
         <button
           onClick={() => {
-            onFindPathFromHere(node);
+            navigate(`/ask?q=${encodeURIComponent(`What do my documents say about ${node.name}?`)}`);
             onClose();
           }}
           className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-zinc-300 hover:text-zinc-100 hover:bg-zinc-900 transition-colors cursor-pointer text-left"
         >
-          <Route className="h-3.5 w-3.5 text-amber-400" />
-          <span>Find path from here</span>
+          <MessageSquare className="h-3.5 w-3.5 text-amber-400" />
+          <span>Ask about this</span>
         </button>
 
         <button

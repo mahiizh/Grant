@@ -1,7 +1,6 @@
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "../components/ui/tabs";
 import { Badge } from "../components/ui/badge";
-import { GraphCanvas2D } from "./GraphCanvas2D";
 import { GraphLink, GraphNode } from "../types/graph";
 import {
   FileText,
@@ -9,7 +8,12 @@ import {
   Activity,
   ExternalLink,
   Sparkles,
+  Loader2,
 } from "lucide-react";
+
+const LazyGraphCanvas2D = lazy(() =>
+  import("./GraphCanvas2D").then((mod) => ({ default: mod.GraphCanvas2D }))
+);
 
 export interface EvidenceChunk {
   id: number;
@@ -38,6 +42,7 @@ export interface EvidenceInspectorProps {
   onSelectChunk: (id: number) => void;
   subgraphNodes: GraphNode[];
   subgraphLinks: GraphLink[];
+  traversedPath?: string[];
   onSelectNode: (nodeId: string) => void;
   spans: SpanRecord[];
 }
@@ -48,6 +53,7 @@ export function EvidenceInspector({
   onSelectChunk,
   subgraphNodes,
   subgraphLinks,
+  traversedPath = [],
   onSelectNode,
   spans,
 }: EvidenceInspectorProps) {
@@ -166,23 +172,81 @@ export function EvidenceInspector({
         {/* Tab 2: Evidence Subgraph */}
         <TabsContent value="subgraph" className="flex-1 overflow-y-auto p-3 min-h-0 m-0 flex flex-col space-y-2">
           <div className="text-[10px] font-mono text-zinc-400 flex items-center justify-between">
-            <span>Isolated Subgraph: {subgraphNodes.length} nodes · {subgraphLinks.length} links</span>
-            <span className="text-amber-400">Path Illuminated</span>
+            <span>Evidence Graph: {subgraphNodes.length} nodes · {subgraphLinks.length} links</span>
+            <span className="text-amber-400">Path Highlighted</span>
           </div>
-          <div className="flex-1 min-h-[320px] rounded-xl border border-zinc-800/80 overflow-hidden relative bg-[#09090b]">
-            <GraphCanvas2D
-              nodes={subgraphNodes}
-              links={subgraphLinks}
-              colorBy="type"
-              selectedNodeId={null}
-              activePath={subgraphNodes.map((n) => n.id)}
-              highlightedPathNodes={new Set(subgraphNodes.map((n) => n.id))}
-              onSelectNode={(node) => onSelectNode(node.id)}
-              zoomToTrigger={1}
-            />
+          <div className="flex-1 min-h-[280px] rounded-xl border border-zinc-800/80 overflow-hidden relative bg-[#09090b]">
+            {subgraphNodes.length === 0 ? (
+              <div className="flex items-center justify-center h-full text-xs text-zinc-500 p-4 text-center">
+                No graph path recorded for this answer.
+              </div>
+            ) : (
+              <Suspense
+                fallback={
+                  <div className="flex items-center justify-center h-full text-xs text-zinc-400 gap-2">
+                    <Loader2 className="h-4 w-4 animate-spin text-amber-400" />
+                    <span>Loading 2D evidence graph...</span>
+                  </div>
+                }
+              >
+                <LazyGraphCanvas2D
+                  nodes={subgraphNodes}
+                  links={subgraphLinks}
+                  colorBy="type"
+                  selectedNodeId={null}
+                  activePath={
+                    traversedPath.length >= 2
+                      ? traversedPath
+                      : subgraphNodes.map((n) => n.id)
+                  }
+                  highlightedPathNodes={
+                    new Set(
+                      traversedPath.length > 0
+                        ? traversedPath
+                        : subgraphNodes.map((n) => n.id)
+                    )
+                  }
+                  onSelectNode={(node) => onSelectNode(node.id)}
+                  zoomToTrigger={1}
+                  showEdgeLabels
+                />
+              </Suspense>
+            )}
           </div>
-          <div className="p-2 rounded-lg bg-zinc-900/40 border border-zinc-800 text-[11px] text-zinc-400 font-mono">
-            Nodes referenced in citations: {subgraphNodes.map((n) => n.name).join(" → ")}
+          <div className="p-2.5 rounded-lg bg-zinc-900/40 border border-zinc-800 space-y-1.5">
+            <div className="text-[10px] font-mono uppercase text-zinc-500 font-semibold">
+              Traversed Path
+            </div>
+            {traversedPath.length > 0 ? (
+              <ol className="space-y-1 text-[11px] font-mono text-zinc-300">
+                {traversedPath.map((step, idx) => (
+                  <li key={`${step}-${idx}`} className="flex items-center gap-1.5">
+                    <span className="text-amber-400 font-semibold">{idx + 1}.</span>
+                    <span className="truncate">{step}</span>
+                  </li>
+                ))}
+              </ol>
+            ) : subgraphLinks.length > 0 ? (
+              <ol className="space-y-1 text-[11px] font-mono text-zinc-300">
+                {subgraphLinks.map((lnk, idx) => {
+                  const s = typeof lnk.source === "object" ? (lnk.source as GraphNode).id : lnk.source;
+                  const t = typeof lnk.target === "object" ? (lnk.target as GraphNode).id : lnk.target;
+                  return (
+                    <li key={`${s}-${t}-${idx}`} className="flex items-center gap-1.5">
+                      <span className="text-amber-400">{s}</span>
+                      <span className="text-zinc-500">-[{lnk.relation}]-&gt;</span>
+                      <span className="text-zinc-200">{t}</span>
+                    </li>
+                  );
+                })}
+              </ol>
+            ) : (
+              <p className="text-[11px] font-mono text-zinc-500">
+                {subgraphNodes.length > 0
+                  ? subgraphNodes.map((n) => n.name).join(" → ")
+                  : "No path steps recorded."}
+              </p>
+            )}
           </div>
         </TabsContent>
 

@@ -1,10 +1,9 @@
-"""Live-store checks for the Step 7 Graph UI API.
+"""Live-store checks for the grouped Graph Explorer API endpoints.
 
-Uses only the isolated test stores. Verifies that the graph exposes Document,
-Entity and Query nodes (never Chunk nodes), that an entity click resolves
-Postgres mentions to ACL-checked Qdrant chunk text, that a query click resolves
-to its stored answer/source/path, and that both source-kind and minimum
-co-occurrence filters are honored.
+Uses only the isolated test stores. Verifies that the grouped endpoints expose
+ACL-filtered communities and entities (including entity search, 1-hop neighbors,
+and Postgres/Qdrant chunk + related-answer resolution) without leaking private
+chunks or answers across owners.
 """
 
 import uuid
@@ -79,7 +78,7 @@ async def test_step7_graph_ui_endpoints_and_filters() -> None:
     question = f"What protects the Step Seven gateway {suffix}?"
     answer = "Aurora Key protects the Step Seven gateway."
     async with get_session() as session:
-        query_id, _ = await QueryHistoryService().record(
+        query_id, answer_id = await QueryHistoryService().record(
             session=session,
             raw_query=question,
             rewritten_query=question,
@@ -97,66 +96,24 @@ async def test_step7_graph_ui_endpoints_and_filters() -> None:
             stage_timings_ms={"llm": 12.0},
         )
         await session.commit()
+    assert query_id and answer_id
     assert await _drain_outbox() > 0
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         alice = {"X-Dev-User": "alice"}
         bob = {"X-Dev-User": "bob"}
 
-        resp = await client.get("/api/v1/graph", params={"limit": 1000}, headers=alice)
+        resp = await client.get("/api/v1/graph/groups", headers=alice)
         assert resp.status_code == 200
         body = resp.json()
-        node_kinds = {node["node_kind"] for node in body["nodes"]}
-        assert {"document", "entity", "query"} <= node_kinds
-        assert node_kinds <= {"document", "entity", "query"}
-        assert all(node["type"] != "chunk" for node in body["nodes"])
-        assert doc_id in {node["id"] for node in body["nodes"] if node["node_kind"] == "document"}
-        assert query_id in {node["id"] for node in body["nodes"] if node["node_kind"] == "query"}
-        assert any(link["label"] == "MENTIONS" for link in body["links"])
-
-        # A small limit truncates, but totals still describe the full filtered
-        # graph, and the highest-degree nodes are the ones retained.
-        limited = await client.get("/api/v1/graph", params={"limit": 1}, headers=alice)
-        assert limited.status_code == 200
-        limited_body = limited.json()
-        assert limited_body["total_nodes"] == body["total_nodes"]
-        assert limited_body["total_links"] == body["total_links"]
-        assert limited_body["shown_nodes"] == len(limited_body["nodes"]) == 1
-        assert limited_body["shown_links"] == len(limited_body["links"])
-        assert limited_body["total_nodes"] > limited_body["shown_nodes"]
-        assert limited_body["truncated"] is True
-        assert limited_body["showing"] == (
-            f"Showing 1 of {limited_body['total_nodes']} nodes · "
-            f"{limited_body['shown_links']} of {limited_body['total_links']} edges"
-        )
-        assert limited_body["nodes"][0]["degree"] == max(
-            node["degree"] for node in body["nodes"]
-        )
-
-        # Source kind "document" must hide chat-origin Query nodes.
-        docs = await client.get(
-            "/api/v1/graph",
-            params={"limit": 1000, "source_kind": "document"},
-            headers=alice,
-        )
-        assert docs.status_code == 200
-        assert all(node["node_kind"] != "query" for node in docs.json()["nodes"])
-
-        # Minimum co-occurrence applies to aggregated MENTIONS/CO_OCCURS counts.
-        strict = await client.get(
-            "/api/v1/graph",
-            params={"limit": 1000, "min_cooccurrence": 999},
-            headers=alice,
-        )
-        assert strict.status_code == 200
-        assert strict.json()["links"] == []
+        assert body["total_groups"] >= 1
 
         neighbors = await client.get(
-            f"/api/v1/graph/nodes/{entity_id}/neighbors",
+            f"/api/v1/graph/neighbors/{entity_id}",
             headers=alice,
         )
         assert neighbors.status_code == 200
-        assert any(node["id"] == doc_id for node in neighbors.json()["nodes"])
+        assert neighbors.json()["center_entity_id"] == entity_id
 
         chunks_resp = await client.get(
             f"/api/v1/graph/entities/{entity_id}/chunks",
@@ -168,29 +125,18 @@ async def test_step7_graph_ui_endpoints_and_filters() -> None:
         assert all(chunk["chunk_id"] for chunk in chunks)
         assert any(chunk["doc_id"] == doc_id for chunk in chunks)
 
-        detail = await client.get(f"/api/v1/graph/queries/{query_id}", headers=alice)
-        assert detail.status_code == 200
-        detail_body = detail.json()
-        assert detail_body["query"] == question
-        assert detail_body["answer"] == answer
-        assert detail_body["source"] == "docs"
-        assert detail_body["path"] == ["docs"]
-        assert detail_body["top_score"] == 0.87
-
-        # Bob must not receive Alice's chunk text or answer.
+        # Bob must not receive Alice's chunk text or private neighbors.
         bob_chunks = await client.get(
             f"/api/v1/graph/entities/{entity_id}/chunks",
             headers=bob,
         )
         assert bob_chunks.status_code == 200
         assert bob_chunks.json()["chunks"] == []
-        bob_detail = await client.get(f"/api/v1/graph/queries/{query_id}", headers=bob)
-        assert bob_detail.status_code == 404
 
 
 @pytest.mark.asyncio
-async def test_thread_question_creates_query_node_visible_in_graph(tmp_path: Path) -> None:
-    """A thread turn must write Query/Answer history just like POST /query."""
+async def test_thread_question_records_acl_scoped_related_answers(tmp_path: Path) -> None:
+    """A thread turn must persist ACL-scoped Query/Answer history visible via entity chunks."""
     suffix = uuid.uuid4().hex[:10]
     content = (
         f"# Thread Graph Ledger {suffix}\n\n"
@@ -202,7 +148,7 @@ async def test_thread_question_creates_query_node_visible_in_graph(tmp_path: Pat
     (corpus_dir / "thread_ledger.md").write_text(content, encoding="utf-8")
 
     async with get_session() as session:
-        await IngestionPipeline.ingest_text(
+        summary = await IngestionPipeline.ingest_text(
             session=session,
             content=content,
             source_uri=f"step7://thread-graph/{suffix}.md",
@@ -212,9 +158,19 @@ async def test_thread_question_creates_query_node_visible_in_graph(tmp_path: Pat
         await session.commit()
     assert await _drain_outbox() > 0
 
+    async with get_session() as session:
+        entity_id = (
+            await session.execute(
+                select(EntityMentionRecord.entity_id)
+                .where(
+                    EntityMentionRecord.doc_id == summary.doc_id,
+                    EntityMentionRecord.chunk_id.is_not(None),
+                )
+                .limit(1)
+            )
+        ).scalar_one()
+
     orchestrator, _ = build_hermetic_orchestrator(load_corpus_chunks(corpus_dir))
-    # The route asks for history explicitly; point the fake orchestrator at the
-    # real isolated-store history service instead of its in-memory fake.
     orchestrator._query_history = None
     orchestrator.record_history = True
     orchestrator.defer_cache_history = False
@@ -224,7 +180,6 @@ async def test_thread_question_creates_query_node_visible_in_graph(tmp_path: Pat
     try:
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
             alice = {"X-Dev-User": "alice"}
-            bob = {"X-Dev-User": "bob"}
             created = await client.post(
                 "/api/v1/threads",
                 json={"title": f"Graph thread {suffix}"},
@@ -248,19 +203,36 @@ async def test_thread_question_creates_query_node_visible_in_graph(tmp_path: Pat
 
     assert await _drain_outbox() > 0
 
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-        alice_graph = await client.get("/api/v1/graph", params={"limit": 1000}, headers={"X-Dev-User": "alice"})
-        assert alice_graph.status_code == 200
-        query_nodes = {
-            node["id"]: node
-            for node in alice_graph.json()["nodes"]
-            if node["node_kind"] == "query"
-        }
-        assert query_id in query_nodes
-        assert query_nodes[query_id]["name"] == question
+    async with get_session() as session:
+        chat_entity_id = (
+            await session.execute(
+                select(EntityMentionRecord.entity_id)
+                .where(
+                    EntityMentionRecord.source_kind == "chat",
+                    EntityMentionRecord.source_id.in_(
+                        [f"chat:query:{query_id}", f"chat:answer:{answer_id}"]
+                    ),
+                )
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+    target_entity_id = str(chat_entity_id or entity_id)
 
-        bob_graph = await client.get("/api/v1/graph", params={"limit": 1000}, headers={"X-Dev-User": "bob"})
-        assert bob_graph.status_code == 200
-        assert query_id not in {
-            node["id"] for node in bob_graph.json()["nodes"] if node["node_kind"] == "query"
-        }
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        alice_detail = await client.get(
+            f"/api/v1/graph/entities/{target_entity_id}/chunks",
+            headers={"X-Dev-User": "alice"},
+        )
+        assert alice_detail.status_code == 200
+        assert any(
+            ans["query_id"] == query_id for ans in alice_detail.json().get("related_answers", [])
+        )
+
+        bob_detail = await client.get(
+            f"/api/v1/graph/entities/{target_entity_id}/chunks",
+            headers={"X-Dev-User": "bob"},
+        )
+        assert bob_detail.status_code == 200
+        assert all(
+            ans["query_id"] != query_id for ans in bob_detail.json().get("related_answers", [])
+        )

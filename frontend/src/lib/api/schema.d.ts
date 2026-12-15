@@ -112,7 +112,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/graph": {
+    "/graph/groups": {
         parameters: {
             query?: never;
             header?: never;
@@ -120,10 +120,10 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Get Graph
-         * @description Retrieve the ACL-filtered Document/Entity/Query graph from Neo4j.
+         * Get Graph Groups
+         * @description Return ACL-filtered Louvain entity communities, singletons group, and inter-group edges.
          */
-        get: operations["get_graph_api_v1_graph_get"];
+        get: operations["get_graph_groups_api_v1_graph_groups_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -132,7 +132,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/graph/nodes/{node_id}/neighbors": {
+    "/graph/groups/{group_id}": {
         parameters: {
             query?: never;
             header?: never;
@@ -140,10 +140,50 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Get Node Neighbors
-         * @description Expand the ACL-filtered one-hop neighborhood of any visible graph node.
+         * Get Graph Group Detail
+         * @description Return member entities and intra-group edges for one community.
          */
-        get: operations["get_node_neighbors_api_v1_graph_nodes__node_id__neighbors_get"];
+        get: operations["get_graph_group_detail_api_v1_graph_groups__group_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/graph/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search Graph Entities
+         * @description Search ACL-filtered entities (Neo4j + Qdrant entity vectors) with their group_id.
+         */
+        get: operations["search_graph_entities_api_v1_graph_search_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/graph/neighbors/{entity_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Entity Neighbors
+         * @description Return ACL-filtered 1-hop entity neighbors and relation types (capped at ~25).
+         */
+        get: operations["get_entity_neighbors_api_v1_graph_neighbors__entity_id__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -161,57 +201,13 @@ export interface paths {
         };
         /**
          * Get Entity Chunks
-         * @description Return chunk texts for an entity via Postgres mentions and Qdrant payloads.
+         * @description Return chunk texts and related answers for an entity via Postgres mentions and Qdrant payloads.
          *
-         *     Every Qdrant payload is rechecked against the caller's ACL before its text
-         *     is returned, so an entity shared across owners cannot leak another owner's
-         *     chunk content through the graph UI.
+         *     Every Qdrant payload and answer record is rechecked against the caller's ACL
+         *     before it is returned, so an entity shared across owners cannot leak another
+         *     owner's content through the graph UI.
          */
         get: operations["get_entity_chunks_api_v1_graph_entities__entity_id__chunks_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/graph/queries/{query_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Query Detail
-         * @description Return a Query node's stored answer, source and path to the UI.
-         *
-         *     Query/Answer rows carry an owner_user_id; only that owner (or an admin) may
-         *     read them. ``scope`` is validated so a caller cannot widen the boundary by
-         *     naming a shared scope they do not hold.
-         */
-        get: operations["get_query_detail_api_v1_graph_queries__query_id__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/graph/path": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Graph Path
-         * @description Compute the shortest ACL-permitted path between two entities in Neo4j.
-         */
-        get: operations["get_graph_path_api_v1_graph_path_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -242,6 +238,26 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/documents/{document_id}/acl": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Update Document Acl
+         * @description Change a document audience and propagate the new ACL to every store.
+         */
+        patch: operations["update_document_acl_api_v1_documents__document_id__acl_patch"];
         trace?: never;
     };
     "/documents/{document_id}/status": {
@@ -338,7 +354,7 @@ export interface paths {
         };
         /**
          * Get System Settings
-         * @description Retrieve system settings, ACL scopes, store health, and defaults.
+         * @description Retrieve system settings, ACL scopes, and live store health.
          */
         get: operations["get_system_settings_api_v1_settings_get"];
         put?: never;
@@ -348,7 +364,7 @@ export interface paths {
         head?: never;
         /**
          * Update System Settings
-         * @description Update UI defaults. Shared scopes are credentials, not editable settings.
+         * @description Compatibility endpoint; shared scopes are credentials, not editable settings.
          */
         patch: operations["update_system_settings_api_v1_settings_patch"];
         trace?: never;
@@ -540,6 +556,20 @@ export interface components {
             title?: string | null;
             /** Shared Scope */
             shared_scope?: string | null;
+        };
+        /** DocumentACLResponse */
+        DocumentACLResponse: {
+            /** Document Id */
+            document_id: string;
+            /** Owner User Id */
+            owner_user_id?: string | null;
+            /** Shared Scope */
+            shared_scope?: string | null;
+            /**
+             * Propagated
+             * @default true
+             */
+            propagated: boolean;
         };
         /** DocumentDeleteResponse */
         DocumentDeleteResponse: {
@@ -751,6 +781,156 @@ export interface components {
             entity_id: string;
             /** Chunks */
             chunks: components["schemas"]["GraphChunkItem"][];
+            /** Related Answers */
+            related_answers?: components["schemas"]["GraphRelatedAnswer"][];
+        };
+        /** GraphEntityNeighborsResponse */
+        GraphEntityNeighborsResponse: {
+            /** Center Entity Id */
+            center_entity_id: string;
+            /** Nodes */
+            nodes: components["schemas"]["GraphGroupMemberNode"][];
+            /** Links */
+            links: components["schemas"]["GraphLink"][];
+            /**
+             * Total Neighbors
+             * @default 0
+             */
+            total_neighbors: number;
+            /**
+             * Shown Neighbors
+             * @default 0
+             */
+            shown_neighbors: number;
+            /**
+             * Truncated
+             * @default false
+             */
+            truncated: boolean;
+        };
+        /** GraphGroupDetailResponse */
+        GraphGroupDetailResponse: {
+            /** Group Id */
+            group_id: string;
+            /** Label */
+            label: string;
+            /** Size */
+            size: number;
+            /** Nodes */
+            nodes: components["schemas"]["GraphGroupMemberNode"][];
+            /** Links */
+            links: components["schemas"]["GraphLink"][];
+            /** Total Nodes */
+            total_nodes: number;
+            /** Shown Nodes */
+            shown_nodes: number;
+            /**
+             * Truncated
+             * @default false
+             */
+            truncated: boolean;
+        };
+        /** GraphGroupEntitySummary */
+        GraphGroupEntitySummary: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Entity Type */
+            entity_type: string;
+            /**
+             * Weighted Degree
+             * @default 0
+             */
+            weighted_degree: number;
+        };
+        /** GraphGroupMemberNode */
+        GraphGroupMemberNode: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Type */
+            type: string;
+            /**
+             * Node Kind
+             * @default entity
+             */
+            node_kind: string;
+            /** Group Id */
+            group_id?: string | null;
+            /** Aliases */
+            aliases?: string[];
+            /** Ingested At */
+            ingested_at?: string | null;
+            /**
+             * Degree
+             * @default 0
+             */
+            degree: number;
+            /**
+             * Weighted Degree
+             * @default 0
+             */
+            weighted_degree: number;
+            /** Source Kind */
+            source_kind?: string | null;
+            /** Source Kinds */
+            source_kinds?: string[];
+            /** Description */
+            description?: string | null;
+        };
+        /** GraphGroupSummary */
+        GraphGroupSummary: {
+            /** Group Id */
+            group_id: string;
+            /** Label */
+            label: string;
+            /** Size */
+            size: number;
+            /** Top Entities */
+            top_entities?: components["schemas"]["GraphGroupEntitySummary"][];
+            /**
+             * Is Unconnected
+             * @default false
+             */
+            is_unconnected: boolean;
+        };
+        /** GraphGroupsResponse */
+        GraphGroupsResponse: {
+            /** Groups */
+            groups: components["schemas"]["GraphGroupSummary"][];
+            /** Edges */
+            edges: components["schemas"]["GraphInterGroupEdge"][];
+            /**
+             * Total Entities
+             * @default 0
+             */
+            total_entities: number;
+            /**
+             * Total Groups
+             * @default 0
+             */
+            total_groups: number;
+            /**
+             * Unconnected Count
+             * @default 0
+             */
+            unconnected_count: number;
+            /**
+             * Cached
+             * @default false
+             */
+            cached: boolean;
+        };
+        /** GraphInterGroupEdge */
+        GraphInterGroupEdge: {
+            /** Source */
+            source: string;
+            /** Target */
+            target: string;
+            /** Weight */
+            weight: number;
         };
         /** GraphLink */
         GraphLink: {
@@ -770,118 +950,68 @@ export interface components {
             /** Ingested At */
             ingested_at?: string | null;
         };
-        /** GraphNeighborsResponse */
-        GraphNeighborsResponse: {
-            /** Center Node Id */
-            center_node_id: string;
-            /** Depth */
-            depth: number;
-            /** Nodes */
-            nodes: components["schemas"]["GraphNode"][];
-            /** Links */
-            links: components["schemas"]["GraphLink"][];
-        };
-        /** GraphNode */
-        GraphNode: {
-            /** Id */
-            id: string;
-            /** Name */
-            name: string;
-            /** Type */
-            type: string;
-            /**
-             * Node Kind
-             * @default entity
-             */
-            node_kind: string;
-            /** Aliases */
-            aliases?: string[];
-            /** Ingested At */
-            ingested_at?: string | null;
-            /**
-             * Degree
-             * @default 0
-             */
-            degree: number;
-            /** Source Kind */
-            source_kind?: string | null;
-            /** Source Kinds */
-            source_kinds?: string[];
-            /** Description */
-            description?: string | null;
-        };
-        /** GraphPathResponse */
-        GraphPathResponse: {
-            /** From Node */
-            from_node: string;
-            /** To Node */
-            to_node: string;
-            /** Found */
-            found: boolean;
-            /** Path */
-            path?: string[];
-            /**
-             * Hops
-             * @default 0
-             */
-            hops: number;
-            /** Links */
-            links?: components["schemas"]["GraphLink"][];
-        };
         /**
-         * GraphQueryDetailResponse
-         * @description Answer label and provenance for a Query node in the connected graph.
+         * GraphRelatedAnswer
+         * @description One ACL-permitted past answer referencing an entity.
          */
-        GraphQueryDetailResponse: {
+        GraphRelatedAnswer: {
             /** Query Id */
             query_id: string;
+            /** Answer Id */
+            answer_id: string;
             /** Query */
             query: string;
-            /** Rewritten Query */
-            rewritten_query?: string | null;
             /** Answer */
             answer: string;
             /** Source */
             source: string;
-            /** Path */
-            path?: string[];
             /**
              * Top Score
              * @default 0
              */
             top_score: number;
-            /** Answer Policy */
-            answer_policy?: string | null;
             /** Created At */
             created_at?: string | null;
         };
-        /** GraphResponse */
-        GraphResponse: {
-            /** Nodes */
-            nodes: components["schemas"]["GraphNode"][];
-            /** Links */
-            links: components["schemas"]["GraphLink"][];
-            /** Total Nodes */
-            total_nodes: number;
-            /** Total Links */
-            total_links: number;
+        /** GraphSearchHit */
+        GraphSearchHit: {
+            /** Entity Id */
+            entity_id: string;
+            /** Name */
+            name: string;
+            /** Entity Type */
+            entity_type: string;
+            /** Group Id */
+            group_id: string;
+            /** Group Label */
+            group_label: string;
             /**
-             * Shown Nodes
+             * Degree
              * @default 0
              */
-            shown_nodes: number;
+            degree: number;
             /**
-             * Shown Links
+             * Weighted Degree
              * @default 0
              */
-            shown_links: number;
+            weighted_degree: number;
             /**
-             * Truncated
-             * @default false
+             * Score
+             * @default 1
              */
-            truncated: boolean;
-            /** Showing */
-            showing?: string | null;
+            score: number;
+        };
+        /** GraphSearchResponse */
+        GraphSearchResponse: {
+            /** Query */
+            query: string;
+            /** Results */
+            results: components["schemas"]["GraphSearchHit"][];
+            /**
+             * Total
+             * @default 0
+             */
+            total: number;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -1156,6 +1286,13 @@ export interface components {
             stage_timings_ms?: {
                 [key: string]: number;
             };
+            /**
+             * Retrieval Degraded
+             * @default false
+             */
+            retrieval_degraded: boolean;
+            /** Cache Hit Kind */
+            cache_hit_kind?: string | null;
         };
         /** ReadinessResponse */
         ReadinessResponse: {
@@ -1199,11 +1336,6 @@ export interface components {
         SettingsResponse: {
             /** Shared Scopes */
             shared_scopes?: string[];
-            /**
-             * Canvas Theme
-             * @default dark
-             */
-            canvas_theme: string;
             /** Stores */
             stores?: {
                 [key: string]: components["schemas"]["StoreStatus"];
@@ -1315,11 +1447,18 @@ export interface components {
             /** Preview */
             preview?: string | null;
         };
-        /** UpdateSettingsRequest */
-        UpdateSettingsRequest: {
-            /** Canvas Theme */
-            canvas_theme?: string | null;
+        /**
+         * UpdateDocumentACLRequest
+         * @description Owner/shared grants for a document. Omitted fields keep their current value.
+         */
+        UpdateDocumentACLRequest: {
+            /** Owner User Id */
+            owner_user_id?: string | null;
+            /** Shared Scope */
+            shared_scope?: string | null;
         };
+        /** UpdateSettingsRequest */
+        UpdateSettingsRequest: Record<string, never>;
         /** UpdateThreadRequest */
         UpdateThreadRequest: {
             /** Title */
@@ -1499,13 +1638,10 @@ export interface operations {
             };
         };
     };
-    get_graph_api_v1_graph_get: {
+    get_graph_groups_api_v1_graph_groups_get: {
         parameters: {
             query?: {
                 scope?: string | null;
-                limit?: number;
-                source_kind?: string | null;
-                min_cooccurrence?: number;
             };
             header?: {
                 "X-Dev-User"?: string | null;
@@ -1521,7 +1657,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["GraphResponse"];
+                    "application/json": components["schemas"]["GraphGroupsResponse"];
                 };
             };
             /** @description Validation Error */
@@ -1535,19 +1671,17 @@ export interface operations {
             };
         };
     };
-    get_node_neighbors_api_v1_graph_nodes__node_id__neighbors_get: {
+    get_graph_group_detail_api_v1_graph_groups__group_id__get: {
         parameters: {
             query?: {
-                depth?: number;
                 scope?: string | null;
-                source_kind?: string | null;
-                min_cooccurrence?: number;
+                limit?: number;
             };
             header?: {
                 "X-Dev-User"?: string | null;
             };
             path: {
-                node_id: string;
+                group_id: string;
             };
             cookie?: never;
         };
@@ -1559,7 +1693,78 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["GraphNeighborsResponse"];
+                    "application/json": components["schemas"]["GraphGroupDetailResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    search_graph_entities_api_v1_graph_search_get: {
+        parameters: {
+            query: {
+                q: string;
+                scope?: string | null;
+                limit?: number;
+            };
+            header?: {
+                "X-Dev-User"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GraphSearchResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_entity_neighbors_api_v1_graph_neighbors__entity_id__get: {
+        parameters: {
+            query?: {
+                scope?: string | null;
+                limit?: number;
+            };
+            header?: {
+                "X-Dev-User"?: string | null;
+            };
+            path: {
+                entity_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GraphEntityNeighborsResponse"];
                 };
             };
             /** @description Validation Error */
@@ -1596,77 +1801,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["GraphEntityChunksResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_query_detail_api_v1_graph_queries__query_id__get: {
-        parameters: {
-            query?: {
-                scope?: string | null;
-            };
-            header?: {
-                "X-Dev-User"?: string | null;
-            };
-            path: {
-                query_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["GraphQueryDetailResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_graph_path_api_v1_graph_path_get: {
-        parameters: {
-            query: {
-                from: string;
-                to: string;
-                scope?: string | null;
-                source_kind?: string | null;
-            };
-            header?: {
-                "X-Dev-User"?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["GraphPathResponse"];
                 };
             };
             /** @description Validation Error */
@@ -1733,6 +1867,43 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DocumentUploadResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_document_acl_api_v1_documents__document_id__acl_patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Dev-User"?: string | null;
+            };
+            path: {
+                document_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateDocumentACLRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentACLResponse"];
                 };
             };
             /** @description Validation Error */

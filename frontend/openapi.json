@@ -207,15 +207,90 @@
         }
       }
     },
-    "/graph": {
+    "/graph/groups": {
       "get": {
         "tags": [
           "graph"
         ],
-        "summary": "Get Graph",
-        "description": "Retrieve the ACL-filtered Document/Entity/Query graph from Neo4j.",
-        "operationId": "get_graph_api_v1_graph_get",
+        "summary": "Get Graph Groups",
+        "description": "Return ACL-filtered Louvain entity communities, singletons group, and inter-group edges.",
+        "operationId": "get_graph_groups_api_v1_graph_groups_get",
         "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Scope"
+            }
+          },
+          {
+            "name": "X-Dev-User",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GraphGroupsResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/graph/groups/{group_id}": {
+      "get": {
+        "tags": [
+          "graph"
+        ],
+        "summary": "Get Graph Group Detail",
+        "description": "Return member entities and intra-group edges for one community.",
+        "operationId": "get_graph_group_detail_api_v1_graph_groups__group_id__get",
+        "parameters": [
+          {
+            "name": "group_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Group Id"
+            }
+          },
           {
             "name": "scope",
             "in": "query",
@@ -238,38 +313,10 @@
             "required": false,
             "schema": {
               "type": "integer",
-              "maximum": 5000,
+              "maximum": 500,
               "minimum": 1,
-              "default": 1000,
+              "default": 150,
               "title": "Limit"
-            }
-          },
-          {
-            "name": "source_kind",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string",
-                  "pattern": "^(document|web|chat|query|answer)$"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Source Kind"
-            }
-          },
-          {
-            "name": "min_cooccurrence",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "minimum": 0,
-              "default": 0,
-              "title": "Min Cooccurrence"
             }
           },
           {
@@ -295,7 +342,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/GraphResponse"
+                  "$ref": "#/components/schemas/GraphGroupDetailResponse"
                 }
               }
             }
@@ -313,32 +360,23 @@
         }
       }
     },
-    "/graph/nodes/{node_id}/neighbors": {
+    "/graph/search": {
       "get": {
         "tags": [
           "graph"
         ],
-        "summary": "Get Node Neighbors",
-        "description": "Expand the ACL-filtered one-hop neighborhood of any visible graph node.",
-        "operationId": "get_node_neighbors_api_v1_graph_nodes__node_id__neighbors_get",
+        "summary": "Search Graph Entities",
+        "description": "Search ACL-filtered entities (Neo4j + Qdrant entity vectors) with their group_id.",
+        "operationId": "search_graph_entities_api_v1_graph_search_get",
         "parameters": [
           {
-            "name": "node_id",
-            "in": "path",
+            "name": "q",
+            "in": "query",
             "required": true,
             "schema": {
               "type": "string",
-              "title": "Node Id"
-            }
-          },
-          {
-            "name": "depth",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "default": 1,
-              "title": "Depth"
+              "minLength": 1,
+              "title": "Q"
             }
           },
           {
@@ -358,31 +396,15 @@
             }
           },
           {
-            "name": "source_kind",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string",
-                  "pattern": "^(document|web|chat|query|answer)$"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Source Kind"
-            }
-          },
-          {
-            "name": "min_cooccurrence",
+            "name": "limit",
             "in": "query",
             "required": false,
             "schema": {
               "type": "integer",
-              "minimum": 0,
-              "default": 0,
-              "title": "Min Cooccurrence"
+              "maximum": 50,
+              "minimum": 1,
+              "default": 15,
+              "title": "Limit"
             }
           },
           {
@@ -408,7 +430,94 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/GraphNeighborsResponse"
+                  "$ref": "#/components/schemas/GraphSearchResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/graph/neighbors/{entity_id}": {
+      "get": {
+        "tags": [
+          "graph"
+        ],
+        "summary": "Get Entity Neighbors",
+        "description": "Return ACL-filtered 1-hop entity neighbors and relation types (capped at ~25).",
+        "operationId": "get_entity_neighbors_api_v1_graph_neighbors__entity_id__get",
+        "parameters": [
+          {
+            "name": "entity_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Entity Id"
+            }
+          },
+          {
+            "name": "scope",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Scope"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 25,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "X-Dev-User",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GraphEntityNeighborsResponse"
                 }
               }
             }
@@ -432,7 +541,7 @@
           "graph"
         ],
         "summary": "Get Entity Chunks",
-        "description": "Return chunk texts for an entity via Postgres mentions and Qdrant payloads.\n\nEvery Qdrant payload is rechecked against the caller's ACL before its text\nis returned, so an entity shared across owners cannot leak another owner's\nchunk content through the graph UI.",
+        "description": "Return chunk texts and related answers for an entity via Postgres mentions and Qdrant payloads.\n\nEvery Qdrant payload and answer record is rechecked against the caller's ACL\nbefore it is returned, so an entity shared across owners cannot leak another\nowner's content through the graph UI.",
         "operationId": "get_entity_chunks_api_v1_graph_entities__entity_id__chunks_get",
         "parameters": [
           {
@@ -496,182 +605,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/GraphEntityChunksResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/graph/queries/{query_id}": {
-      "get": {
-        "tags": [
-          "graph"
-        ],
-        "summary": "Get Query Detail",
-        "description": "Return a Query node's stored answer, source and path to the UI.\n\nQuery/Answer rows carry an owner_user_id; only that owner (or an admin) may\nread them. ``scope`` is validated so a caller cannot widen the boundary by\nnaming a shared scope they do not hold.",
-        "operationId": "get_query_detail_api_v1_graph_queries__query_id__get",
-        "parameters": [
-          {
-            "name": "query_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Query Id"
-            }
-          },
-          {
-            "name": "scope",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Scope"
-            }
-          },
-          {
-            "name": "X-Dev-User",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/GraphQueryDetailResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/graph/path": {
-      "get": {
-        "tags": [
-          "graph"
-        ],
-        "summary": "Get Graph Path",
-        "description": "Compute the shortest ACL-permitted path between two entities in Neo4j.",
-        "operationId": "get_graph_path_api_v1_graph_path_get",
-        "parameters": [
-          {
-            "name": "from",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "From"
-            }
-          },
-          {
-            "name": "to",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "To"
-            }
-          },
-          {
-            "name": "scope",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Scope"
-            }
-          },
-          {
-            "name": "source_kind",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string",
-                  "pattern": "^(document|web|chat|query|answer)$"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Source Kind"
-            }
-          },
-          {
-            "name": "X-Dev-User",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/GraphPathResponse"
                 }
               }
             }
@@ -780,6 +713,75 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/DocumentUploadResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/documents/{document_id}/acl": {
+      "patch": {
+        "tags": [
+          "documents"
+        ],
+        "summary": "Update Document Acl",
+        "description": "Change a document audience and propagate the new ACL to every store.",
+        "operationId": "update_document_acl_api_v1_documents__document_id__acl_patch",
+        "parameters": [
+          {
+            "name": "document_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Document Id"
+            }
+          },
+          {
+            "name": "X-Dev-User",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateDocumentACLRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentACLResponse"
                 }
               }
             }
@@ -1002,7 +1004,7 @@
           "settings"
         ],
         "summary": "Get System Settings",
-        "description": "Retrieve system settings, ACL scopes, store health, and defaults.",
+        "description": "Retrieve system settings, ACL scopes, and live store health.",
         "operationId": "get_system_settings_api_v1_settings_get",
         "responses": {
           "200": {
@@ -1022,7 +1024,7 @@
           "settings"
         ],
         "summary": "Update System Settings",
-        "description": "Update UI defaults. Shared scopes are credentials, not editable settings.",
+        "description": "Compatibility endpoint; shared scopes are credentials, not editable settings.",
         "operationId": "update_system_settings_api_v1_settings_patch",
         "requestBody": {
           "content": {
@@ -1791,6 +1793,46 @@
         "type": "object",
         "title": "CreateThreadRequest"
       },
+      "DocumentACLResponse": {
+        "properties": {
+          "document_id": {
+            "type": "string",
+            "title": "Document Id"
+          },
+          "owner_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner User Id"
+          },
+          "shared_scope": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shared Scope"
+          },
+          "propagated": {
+            "type": "boolean",
+            "title": "Propagated",
+            "default": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "document_id"
+        ],
+        "title": "DocumentACLResponse"
+      },
       "DocumentDeleteResponse": {
         "properties": {
           "document_id": {
@@ -2248,6 +2290,13 @@
             },
             "type": "array",
             "title": "Chunks"
+          },
+          "related_answers": {
+            "items": {
+              "$ref": "#/components/schemas/GraphRelatedAnswer"
+            },
+            "type": "array",
+            "title": "Related Answers"
           }
         },
         "type": "object",
@@ -2256,6 +2305,330 @@
           "chunks"
         ],
         "title": "GraphEntityChunksResponse"
+      },
+      "GraphEntityNeighborsResponse": {
+        "properties": {
+          "center_entity_id": {
+            "type": "string",
+            "title": "Center Entity Id"
+          },
+          "nodes": {
+            "items": {
+              "$ref": "#/components/schemas/GraphGroupMemberNode"
+            },
+            "type": "array",
+            "title": "Nodes"
+          },
+          "links": {
+            "items": {
+              "$ref": "#/components/schemas/GraphLink"
+            },
+            "type": "array",
+            "title": "Links"
+          },
+          "total_neighbors": {
+            "type": "integer",
+            "title": "Total Neighbors",
+            "default": 0
+          },
+          "shown_neighbors": {
+            "type": "integer",
+            "title": "Shown Neighbors",
+            "default": 0
+          },
+          "truncated": {
+            "type": "boolean",
+            "title": "Truncated",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "center_entity_id",
+          "nodes",
+          "links"
+        ],
+        "title": "GraphEntityNeighborsResponse"
+      },
+      "GraphGroupDetailResponse": {
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "title": "Group Id"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "size": {
+            "type": "integer",
+            "title": "Size"
+          },
+          "nodes": {
+            "items": {
+              "$ref": "#/components/schemas/GraphGroupMemberNode"
+            },
+            "type": "array",
+            "title": "Nodes"
+          },
+          "links": {
+            "items": {
+              "$ref": "#/components/schemas/GraphLink"
+            },
+            "type": "array",
+            "title": "Links"
+          },
+          "total_nodes": {
+            "type": "integer",
+            "title": "Total Nodes"
+          },
+          "shown_nodes": {
+            "type": "integer",
+            "title": "Shown Nodes"
+          },
+          "truncated": {
+            "type": "boolean",
+            "title": "Truncated",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "group_id",
+          "label",
+          "size",
+          "nodes",
+          "links",
+          "total_nodes",
+          "shown_nodes"
+        ],
+        "title": "GraphGroupDetailResponse"
+      },
+      "GraphGroupEntitySummary": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "entity_type": {
+            "type": "string",
+            "title": "Entity Type"
+          },
+          "weighted_degree": {
+            "type": "integer",
+            "title": "Weighted Degree",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "entity_type"
+        ],
+        "title": "GraphGroupEntitySummary"
+      },
+      "GraphGroupMemberNode": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "type": {
+            "type": "string",
+            "title": "Type"
+          },
+          "node_kind": {
+            "type": "string",
+            "title": "Node Kind",
+            "default": "entity"
+          },
+          "group_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Id"
+          },
+          "aliases": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Aliases"
+          },
+          "ingested_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ingested At"
+          },
+          "degree": {
+            "type": "integer",
+            "title": "Degree",
+            "default": 0
+          },
+          "weighted_degree": {
+            "type": "integer",
+            "title": "Weighted Degree",
+            "default": 0
+          },
+          "source_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Kind"
+          },
+          "source_kinds": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Source Kinds"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "type"
+        ],
+        "title": "GraphGroupMemberNode"
+      },
+      "GraphGroupSummary": {
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "title": "Group Id"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "size": {
+            "type": "integer",
+            "title": "Size"
+          },
+          "top_entities": {
+            "items": {
+              "$ref": "#/components/schemas/GraphGroupEntitySummary"
+            },
+            "type": "array",
+            "title": "Top Entities"
+          },
+          "is_unconnected": {
+            "type": "boolean",
+            "title": "Is Unconnected",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "group_id",
+          "label",
+          "size"
+        ],
+        "title": "GraphGroupSummary"
+      },
+      "GraphGroupsResponse": {
+        "properties": {
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/GraphGroupSummary"
+            },
+            "type": "array",
+            "title": "Groups"
+          },
+          "edges": {
+            "items": {
+              "$ref": "#/components/schemas/GraphInterGroupEdge"
+            },
+            "type": "array",
+            "title": "Edges"
+          },
+          "total_entities": {
+            "type": "integer",
+            "title": "Total Entities",
+            "default": 0
+          },
+          "total_groups": {
+            "type": "integer",
+            "title": "Total Groups",
+            "default": 0
+          },
+          "unconnected_count": {
+            "type": "integer",
+            "title": "Unconnected Count",
+            "default": 0
+          },
+          "cached": {
+            "type": "boolean",
+            "title": "Cached",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "groups",
+          "edges"
+        ],
+        "title": "GraphGroupsResponse"
+      },
+      "GraphInterGroupEdge": {
+        "properties": {
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "target": {
+            "type": "string",
+            "title": "Target"
+          },
+          "weight": {
+            "type": "integer",
+            "title": "Weight"
+          }
+        },
+        "type": "object",
+        "required": [
+          "source",
+          "target",
+          "weight"
+        ],
+        "title": "GraphInterGroupEdge"
       },
       "GraphLink": {
         "properties": {
@@ -2313,182 +2686,19 @@
         ],
         "title": "GraphLink"
       },
-      "GraphNeighborsResponse": {
-        "properties": {
-          "center_node_id": {
-            "type": "string",
-            "title": "Center Node Id"
-          },
-          "depth": {
-            "type": "integer",
-            "title": "Depth"
-          },
-          "nodes": {
-            "items": {
-              "$ref": "#/components/schemas/GraphNode"
-            },
-            "type": "array",
-            "title": "Nodes"
-          },
-          "links": {
-            "items": {
-              "$ref": "#/components/schemas/GraphLink"
-            },
-            "type": "array",
-            "title": "Links"
-          }
-        },
-        "type": "object",
-        "required": [
-          "center_node_id",
-          "depth",
-          "nodes",
-          "links"
-        ],
-        "title": "GraphNeighborsResponse"
-      },
-      "GraphNode": {
-        "properties": {
-          "id": {
-            "type": "string",
-            "title": "Id"
-          },
-          "name": {
-            "type": "string",
-            "title": "Name"
-          },
-          "type": {
-            "type": "string",
-            "title": "Type"
-          },
-          "node_kind": {
-            "type": "string",
-            "title": "Node Kind",
-            "default": "entity"
-          },
-          "aliases": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Aliases"
-          },
-          "ingested_at": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Ingested At"
-          },
-          "degree": {
-            "type": "integer",
-            "title": "Degree",
-            "default": 0
-          },
-          "source_kind": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Source Kind"
-          },
-          "source_kinds": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Source Kinds"
-          },
-          "description": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Description"
-          }
-        },
-        "type": "object",
-        "required": [
-          "id",
-          "name",
-          "type"
-        ],
-        "title": "GraphNode"
-      },
-      "GraphPathResponse": {
-        "properties": {
-          "from_node": {
-            "type": "string",
-            "title": "From Node"
-          },
-          "to_node": {
-            "type": "string",
-            "title": "To Node"
-          },
-          "found": {
-            "type": "boolean",
-            "title": "Found"
-          },
-          "path": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Path"
-          },
-          "hops": {
-            "type": "integer",
-            "title": "Hops",
-            "default": 0
-          },
-          "links": {
-            "items": {
-              "$ref": "#/components/schemas/GraphLink"
-            },
-            "type": "array",
-            "title": "Links"
-          }
-        },
-        "type": "object",
-        "required": [
-          "from_node",
-          "to_node",
-          "found"
-        ],
-        "title": "GraphPathResponse"
-      },
-      "GraphQueryDetailResponse": {
+      "GraphRelatedAnswer": {
         "properties": {
           "query_id": {
             "type": "string",
             "title": "Query Id"
           },
+          "answer_id": {
+            "type": "string",
+            "title": "Answer Id"
+          },
           "query": {
             "type": "string",
             "title": "Query"
-          },
-          "rewritten_query": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Rewritten Query"
           },
           "answer": {
             "type": "string",
@@ -2498,28 +2708,10 @@
             "type": "string",
             "title": "Source"
           },
-          "path": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Path"
-          },
           "top_score": {
             "type": "number",
             "title": "Top Score",
             "default": 0.0
-          },
-          "answer_policy": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Answer Policy"
           },
           "created_at": {
             "anyOf": [
@@ -2536,72 +2728,87 @@
         "type": "object",
         "required": [
           "query_id",
+          "answer_id",
           "query",
           "answer",
           "source"
         ],
-        "title": "GraphQueryDetailResponse",
-        "description": "Answer label and provenance for a Query node in the connected graph."
+        "title": "GraphRelatedAnswer",
+        "description": "One ACL-permitted past answer referencing an entity."
       },
-      "GraphResponse": {
+      "GraphSearchHit": {
         "properties": {
-          "nodes": {
-            "items": {
-              "$ref": "#/components/schemas/GraphNode"
-            },
-            "type": "array",
-            "title": "Nodes"
+          "entity_id": {
+            "type": "string",
+            "title": "Entity Id"
           },
-          "links": {
-            "items": {
-              "$ref": "#/components/schemas/GraphLink"
-            },
-            "type": "array",
-            "title": "Links"
+          "name": {
+            "type": "string",
+            "title": "Name"
           },
-          "total_nodes": {
+          "entity_type": {
+            "type": "string",
+            "title": "Entity Type"
+          },
+          "group_id": {
+            "type": "string",
+            "title": "Group Id"
+          },
+          "group_label": {
+            "type": "string",
+            "title": "Group Label"
+          },
+          "degree": {
             "type": "integer",
-            "title": "Total Nodes"
-          },
-          "total_links": {
-            "type": "integer",
-            "title": "Total Links"
-          },
-          "shown_nodes": {
-            "type": "integer",
-            "title": "Shown Nodes",
+            "title": "Degree",
             "default": 0
           },
-          "shown_links": {
+          "weighted_degree": {
             "type": "integer",
-            "title": "Shown Links",
+            "title": "Weighted Degree",
             "default": 0
           },
-          "truncated": {
-            "type": "boolean",
-            "title": "Truncated",
-            "default": false
-          },
-          "showing": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Showing"
+          "score": {
+            "type": "number",
+            "title": "Score",
+            "default": 1.0
           }
         },
         "type": "object",
         "required": [
-          "nodes",
-          "links",
-          "total_nodes",
-          "total_links"
+          "entity_id",
+          "name",
+          "entity_type",
+          "group_id",
+          "group_label"
         ],
-        "title": "GraphResponse"
+        "title": "GraphSearchHit"
+      },
+      "GraphSearchResponse": {
+        "properties": {
+          "query": {
+            "type": "string",
+            "title": "Query"
+          },
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/GraphSearchHit"
+            },
+            "type": "array",
+            "title": "Results"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "required": [
+          "query",
+          "results"
+        ],
+        "title": "GraphSearchResponse"
       },
       "HTTPValidationError": {
         "properties": {
@@ -3343,6 +3550,22 @@
             },
             "type": "object",
             "title": "Stage Timings Ms"
+          },
+          "retrieval_degraded": {
+            "type": "boolean",
+            "title": "Retrieval Degraded",
+            "default": false
+          },
+          "cache_hit_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cache Hit Kind"
           }
         },
         "type": "object",
@@ -3453,11 +3676,6 @@
             },
             "type": "array",
             "title": "Shared Scopes"
-          },
-          "canvas_theme": {
-            "type": "string",
-            "title": "Canvas Theme",
-            "default": "dark"
           },
           "stores": {
             "additionalProperties": {
@@ -3670,9 +3888,9 @@
         ],
         "title": "ThreadSummary"
       },
-      "UpdateSettingsRequest": {
+      "UpdateDocumentACLRequest": {
         "properties": {
-          "canvas_theme": {
+          "owner_user_id": {
             "anyOf": [
               {
                 "type": "string"
@@ -3681,9 +3899,26 @@
                 "type": "null"
               }
             ],
-            "title": "Canvas Theme"
+            "title": "Owner User Id"
+          },
+          "shared_scope": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shared Scope"
           }
         },
+        "type": "object",
+        "title": "UpdateDocumentACLRequest",
+        "description": "Owner/shared grants for a document. Omitted fields keep their current value."
+      },
+      "UpdateSettingsRequest": {
+        "properties": {},
         "type": "object",
         "title": "UpdateSettingsRequest"
       },

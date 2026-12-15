@@ -4,32 +4,24 @@ import { Header } from "./Header";
 import { CommandMenu } from "../../features/CommandMenu";
 import { KeyboardShortcutsModal } from "../../features/KeyboardShortcutsModal";
 import { useApp } from "../../context/AppContext";
-import { useGraph } from "../../lib/api/hooks/useGraph";
-import type { GraphNode } from "../../types/graph";
 import { Toaster } from "sonner";
 
 export function Shell() {
   const { commandOpen, setCommandOpen, theme } = useApp();
   const navigate = useNavigate();
-  const { data: graphResponse } = useGraph();
 
-  const nodes: GraphNode[] = (graphResponse?.nodes ?? []).map((n) => ({
-    id: n.id,
-    name: n.name,
-    type: (n.node_kind === "entity" ? n.type.toLowerCase() : n.node_kind) as GraphNode["type"],
-    node_kind: (n.node_kind === "query" || n.node_kind === "document"
-      ? n.node_kind
-      : "entity") as GraphNode["node_kind"],
-    description: n.description ?? n.name,
-    source_kind: n.source_kind ?? null,
-    source_kinds: n.source_kinds ?? [],
-    degree: n.degree ?? 0,
-    tier: 1,
-    ingested_at: n.ingested_at ?? null,
-  }));
+  const handleSelectEntity = (entityId: string, groupId?: string) => {
+    const params = new URLSearchParams({ entity: entityId });
+    if (groupId) params.set("group", groupId);
+    navigate(`/graph?${params.toString()}`);
+  };
 
-  const handleSelectNode = (nodeId: string) => {
-    navigate(`/graph?node=${nodeId}`);
+  const handleSelectGroup = (groupId?: string) => {
+    if (groupId) {
+      navigate(`/graph?group=${encodeURIComponent(groupId)}`);
+    } else {
+      navigate("/graph");
+    }
   };
 
   return (
@@ -49,8 +41,8 @@ export function Shell() {
       <CommandMenu
         open={commandOpen}
         onOpenChange={setCommandOpen}
-        nodes={nodes}
-        onSelectNode={handleSelectNode}
+        onSelectEntity={handleSelectEntity}
+        onSelectGroup={handleSelectGroup}
       />
 
       {/* Global Keyboard Shortcuts Modal (?) */}

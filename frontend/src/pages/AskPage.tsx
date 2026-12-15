@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useRef, useEffect } from "react";
+import { useSearchParams } from "react-router-dom";
 import { ResizablePanelGroup, ResizablePanel, ResizableHandle } from "../components/ui/resizable";
 import { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider } from "../components/ui/tooltip";
 import { Badge } from "../components/ui/badge";
@@ -8,7 +9,6 @@ import { EvidenceInspector, EvidenceChunk, SpanRecord } from "../features/Eviden
 import { AnswerSourceBadge } from "../features/AnswerSourceBadge";
 import { PromptComposer, RetrievalMode } from "../features/PromptComposer";
 import { citationsForVersion } from "../lib/citations";
-import { useGraph } from "../lib/api/hooks/useGraph";
 import type { GraphLink, GraphNode } from "../types/graph";
 import {
   useThreads,
@@ -69,7 +69,44 @@ function groupThreadsByDate(threads: ThreadSummary[]) {
   return { today, yesterday, older };
 }
 
+function getAnswerRouteBadge(
+  route?: string | null,
+  cacheStatus?: string | null,
+  source?: string | null
+): { label: string; className: string } {
+  if (cacheStatus === "hit" || route === "cached") {
+    return {
+      label: "cached",
+      className: "border-emerald-500/30 text-emerald-400 bg-emerald-500/10",
+    };
+  }
+  if (source === "abstain" || route === "abstain") {
+    return {
+      label: "abstain",
+      className: "border-rose-500/30 text-rose-300 bg-rose-500/10",
+    };
+  }
+  const normalized = (route || "hybrid").toLowerCase();
+  if (normalized === "graph") {
+    return {
+      label: "graph",
+      className: "border-sky-500/30 text-sky-300 bg-sky-500/10",
+    };
+  }
+  if (normalized === "vector") {
+    return {
+      label: "vector",
+      className: "border-violet-500/30 text-violet-300 bg-violet-500/10",
+    };
+  }
+  return {
+    label: normalized,
+    className: "border-amber-500/30 text-amber-300 bg-amber-500/10",
+  };
+}
+
 export function AskPage() {
+  const [searchParams, setSearchParams] = useSearchParams();
   // Thread API Hooks
   const { data: threadsList = [], refetch: refetchThreads } = useThreads();
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
@@ -104,6 +141,16 @@ export function AskPage() {
   const abortControllerRef = useRef<AbortController | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
+  // Prefill question when navigated from Graph "Ask about this" (?q=...)
+  useEffect(() => {
+    const qParam = searchParams.get("q");
+    if (!qParam) return;
+    setActiveDraftQuery(qParam);
+    const next = new URLSearchParams(searchParams);
+    next.delete("q");
+    setSearchParams(next, { replace: true });
+  }, [searchParams, setSearchParams]);
+
   // Auto-select first thread if none active
   useEffect(() => {
     if (!activeThreadId && threadsList.length > 0) {
@@ -117,36 +164,6 @@ export function AskPage() {
       messagesEndRef.current.scrollIntoView({ behavior: "smooth" });
     }
   }, [activeThread?.messages, liveStreamingMessage?.content, liveStreamingMessage?.pipeline_stages]);
-
-  // Live Graph API hook for Right Inspector
-  const { data: graphResponse } = useGraph();
-
-  const { nodes, links } = useMemo<{ nodes: GraphNode[]; links: GraphLink[] }>(() => {
-    if (!graphResponse) return { nodes: [], links: [] };
-    return {
-      nodes: graphResponse.nodes.map((n) => ({
-        id: n.id,
-        name: n.name,
-        type: (n.node_kind === "entity" ? n.type.toLowerCase() : n.node_kind) as GraphNode["type"],
-        node_kind: (n.node_kind === "query" || n.node_kind === "document"
-          ? n.node_kind
-          : "entity") as GraphNode["node_kind"],
-        description: n.description ?? n.name,
-        source_kind: n.source_kind ?? null,
-        source_kinds: n.source_kinds ?? [],
-        degree: n.degree ?? 0,
-        tier: 1,
-        ingested_at: n.ingested_at ?? null,
-      })),
-      links: graphResponse.links.map((l) => ({
-        source: l.source,
-        target: l.target,
-        relation: l.label,
-        tier: (l.tier as GraphLink["tier"]) ?? 1,
-        count: l.count ?? null,
-      })),
-    };
-  }, [graphResponse]);
 
   // Active assistant message for Evidence Inspector
   const activeAsstMsg = useMemo(() => {
@@ -212,17 +229,81 @@ export function AskPage() {
     });
   }, [activeAsstMsg]);
 
-  // Filter evidence subgraph nodes to only those mentioned in active citations
+  // Build per-answer 2D evidence subgraph from the active answer's traversed path & citations
   const subgraphData = useMemo(() => {
-    const citedNodeIds = new Set(chunks.flatMap((c) => c.nodeIds));
-    const subNodes = nodes.filter((n) => citedNodeIds.has(n.id));
-    const subLinks = links.filter((l) => {
-      const s = typeof l.source === "object" ? (l.source as any).id : l.source;
-      const t = typeof l.target === "object" ? (l.target as any).id : l.target;
-      return citedNodeIds.has(s) && citedNodeIds.has(t);
-    });
-    return { nodes: subNodes, links: subLinks };
-  }, [nodes, links, chunks]);
+    const nodeMap = new Map<string, GraphNode>();
+    const linkMap = new Map<string, GraphLink>();
+    const activeGen =
+      activeAsstMsg && displayedVersionIndex > 0
+        ? activeAsstMsg.generations?.[displayedVersionIndex - 1]
+        : activeAsstMsg;
+    const answerPath = (activeGen?.answer_path ?? activeAsstMsg?.answer_path ?? []) as string[];
+
+    const ensureNode = (id: string, kind: "entity" | "document", label?: string) => {
+      if (!nodeMap.has(id)) {
+        nodeMap.set(id, {
+          id,
+          name: label || id,
+          type: kind,
+          node_kind: kind,
+          description: label || id,
+          source_kind: null,
+          source_kinds: [],
+          degree: 1,
+          tier: 1,
+        });
+      }
+    };
+
+    const addEdge = (src: string, tgt: string, relation: string, tier: 1 | 2 | 3 = 1) => {
+      const key = `${src}__${tgt}__${relation}`;
+      if (!linkMap.has(key)) {
+        linkMap.set(key, { source: src, target: tgt, relation, tier });
+      }
+    };
+
+    // Add traversed answer_path hops
+    for (let i = 0; i < answerPath.length; i++) {
+      ensureNode(answerPath[i], "entity");
+      if (i > 0) {
+        addEdge(answerPath[i - 1], answerPath[i], "TRAVERSED", 1);
+      }
+    }
+
+    // Add each citation's path & supporting document node
+    for (const cit of activeCitations) {
+      const docNodeId = `doc:${cit.doc_id}`;
+      ensureNode(docNodeId, "document", cit.doc_id);
+      const citPath = Array.isArray(cit.path) ? cit.path : [];
+      for (let i = 0; i < citPath.length; i++) {
+        ensureNode(citPath[i], "entity");
+        if (i > 0) {
+          addEdge(citPath[i - 1], citPath[i], "EVIDENCE_HOP", 1);
+        }
+      }
+      if (citPath.length > 0) {
+        addEdge(
+          citPath[citPath.length - 1],
+          docNodeId,
+          (cit.retrieval_method || "CITED_IN").toUpperCase(),
+          2
+        );
+      } else if (answerPath.length > 0) {
+        addEdge(
+          answerPath[answerPath.length - 1],
+          docNodeId,
+          (cit.retrieval_method || "CITED_IN").toUpperCase(),
+          2
+        );
+      }
+    }
+
+    return {
+      nodes: Array.from(nodeMap.values()),
+      links: Array.from(linkMap.values()),
+      traversedPath: answerPath,
+    };
+  }, [activeAsstMsg, displayedVersionIndex, activeCitations]);
 
   // Handle New Chat creation
   const handleCreateNewThread = async () => {
@@ -901,20 +982,21 @@ export function AskPage() {
                                 </Badge>
                               )}
 
-                              <Badge variant="outline" className="text-[10px] font-mono border-zinc-800 text-zinc-300 bg-zinc-950 uppercase">
-                                {msg.route || "hybrid"}
-                              </Badge>
-
-                              <Badge
-                                variant="outline"
-                                className={`text-[10px] font-mono uppercase ${
-                                  msg.cache_status === "hit"
-                                    ? "border-emerald-500/30 text-emerald-400 bg-emerald-500/10"
-                                    : "border-zinc-800 text-zinc-400"
-                                }`}
-                              >
-                                Cache: {msg.cache_status || "miss"}
-                              </Badge>
+                              {(() => {
+                                const routeBadge = getAnswerRouteBadge(
+                                  displayedMetadata?.route || msg.route,
+                                  displayedMetadata?.cache_status || msg.cache_status,
+                                  displayedSource
+                                );
+                                return (
+                                  <Badge
+                                    variant="outline"
+                                    className={`text-[10px] font-mono lowercase ${routeBadge.className}`}
+                                  >
+                                    {routeBadge.label}
+                                  </Badge>
+                                );
+                              })()}
 
                               <span>{Math.round(msg.latency_ms || 450)}ms</span>
                               <span>·</span>
@@ -1059,23 +1141,38 @@ export function AskPage() {
                             <span>Retrieving verified candidates and streaming synthesis...</span>
                           </div>
                         )}
-                        <div className="pt-2">
+                        <div className="pt-2 flex flex-wrap items-center gap-2">
                           <AnswerSourceBadge
                             sourceKind={liveStreamingMessage.source_kind}
                             webSources={liveStreamingMessage.web_sources}
                           />
+                          {(() => {
+                            const routeBadge = getAnswerRouteBadge(
+                              liveStreamingMessage.route,
+                              liveStreamingMessage.cache_status,
+                              liveStreamingMessage.source
+                            );
+                            return (
+                              <Badge
+                                variant="outline"
+                                className={`text-[10px] font-mono lowercase ${routeBadge.className}`}
+                              >
+                                {routeBadge.label}
+                              </Badge>
+                            );
+                          })()}
                           {liveStreamingMessage.source && (
-                            <Badge variant="outline" className="ml-2 text-[10px] font-mono border-zinc-800 text-zinc-300 bg-zinc-950">
+                            <Badge variant="outline" className="text-[10px] font-mono border-zinc-800 text-zinc-300 bg-zinc-950">
                               Source: {liveStreamingMessage.source}
                             </Badge>
                           )}
                           {(liveStreamingMessage.answer_path?.length || 0) > 0 && (
-                            <Badge variant="outline" className="ml-2 text-[10px] font-mono border-zinc-800 text-zinc-300 bg-zinc-950">
+                            <Badge variant="outline" className="text-[10px] font-mono border-zinc-800 text-zinc-300 bg-zinc-950">
                               Path: {liveStreamingMessage.answer_path?.join("→")}
                             </Badge>
                           )}
                           {typeof liveStreamingMessage.top_score === "number" && (
-                            <Badge variant="outline" className="ml-2 text-[10px] font-mono border-zinc-800 text-zinc-300 bg-zinc-950">
+                            <Badge variant="outline" className="text-[10px] font-mono border-zinc-800 text-zinc-300 bg-zinc-950">
                               Top score: {liveStreamingMessage.top_score.toFixed(3)}
                             </Badge>
                           )}
@@ -1111,6 +1208,7 @@ export function AskPage() {
                 onSelectChunk={(id) => setSelectedChunkId(id)}
                 subgraphNodes={subgraphData.nodes}
                 subgraphLinks={subgraphData.links}
+                traversedPath={subgraphData.traversedPath}
                 onSelectNode={(nodeId) => console.log("Selected node from subgraph:", nodeId)}
                 spans={spans}
               />

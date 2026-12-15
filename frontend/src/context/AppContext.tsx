@@ -14,8 +14,6 @@ export interface StoreHealth {
 interface AppContextType {
   theme: "dark" | "light";
   setTheme: (theme: "dark" | "light") => void;
-  canvasTheme: "dark" | "match";
-  setCanvasTheme: (val: "dark" | "match") => void;
   sidebarCollapsed: boolean;
   setSidebarCollapsed: (collapsed: boolean) => void;
   commandOpen: boolean;
@@ -50,16 +48,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const saved = localStorage.getItem("grant_theme");
     return (saved as "dark" | "light") || "dark";
   });
-
-  const [canvasTheme, setCanvasThemeState] = useState<"dark" | "match">(() => {
-    const saved = localStorage.getItem("grant_canvas_theme");
-    return (saved as "dark" | "match") || "dark";
-  });
-
-  const setCanvasTheme = (val: "dark" | "match") => {
-    setCanvasThemeState(val);
-    localStorage.setItem("grant_canvas_theme", val);
-  };
 
   const [commandOpen, setCommandOpen] = useState<boolean>(false);
 
@@ -141,8 +129,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       value={{
         theme,
         setTheme,
-        canvasTheme,
-        setCanvasTheme,
         sidebarCollapsed,
         setSidebarCollapsed,
         commandOpen,

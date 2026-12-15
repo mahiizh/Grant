@@ -1,383 +1,607 @@
-import { useState, useCallback, useMemo, Suspense, lazy, useEffect } from "react";
-import { useSearchParams } from "react-router-dom";
-import { useGraph } from "../lib/api/hooks/useGraph";
-import type { GraphLink, GraphNode } from "../types/graph";
+import { useState, useMemo, useEffect, useCallback, useRef } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
 import { GraphCanvas2D } from "../features/GraphCanvas2D";
 import { GraphLegend } from "../features/GraphLegend";
 import { GraphMinimap } from "../features/GraphMinimap";
 import { NodeInspectorPanel } from "../features/NodeInspectorPanel";
-import { EntityTable } from "../features/EntityTable";
-import {
-  ResizablePanelGroup,
-  ResizablePanel,
-  ResizableHandle,
-} from "../components/ui/resizable";
-import { Tabs, TabsList, TabsTrigger } from "../components/ui/tabs";
-import { ToggleGroup, ToggleGroupItem } from "../components/ui/toggle-group";
+import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import {
-  Maximize2,
-  RotateCcw,
-  ChevronDown,
-  ChevronUp,
-  Table as TableIcon,
+  Network,
+  ZoomIn,
+  Search,
+  Layers,
+  AlertCircle,
+  Loader2,
+  X,
+  Minimize2,
+  Upload,
 } from "lucide-react";
 import { toast } from "sonner";
-
-// Lazy-load 3D engine for performance and bundle splitting
-const LazyGraphCanvas3D = lazy(() => import("../features/GraphCanvas3D"));
+import { GraphGroupDetailData, GraphLink, GraphNode, GraphSearchResult } from "../types/graph";
+import {
+  fetchGraphGroupDetail,
+  useGraphGroups,
+  useGraphSearch,
+  useEntityNeighbors,
+} from "../lib/api/hooks/useGraph";
 
 export function GraphPage() {
-  const [searchParams] = useSearchParams();
-  const initialNodeId = searchParams.get("node");
+  const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const queryClient = useQueryClient();
 
-  // Graph state & controls
-  const [viewMode, setViewMode] = useState<"2d" | "3d">("2d");
-  const [colorBy, setColorBy] = useState<"type" | "tier">("type");
+  // Top-level community groups
+  const { data: groupsData, isLoading, error, refetch } = useGraphGroups();
+
+  // Expanded groups map: group_id -> detail payload
+  const [expandedGroups, setExpandedGroups] = useState<Record<string, GraphGroupDetailData>>({});
+  const [expandingGroupId, setExpandingGroupId] = useState<string | null>(null);
+
+  // Selected entity / node & 1-hop neighbors overlay
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [neighborTargetId, setNeighborTargetId] = useState<string | null>(null);
+  const { data: neighborsData } = useEntityNeighbors(neighborTargetId);
+
+  // Canvas appearance controls (2D only)
+  const [colorBy, setColorBy] = useState<"type" | "tier">("type");
   const [zoomTrigger, setZoomTrigger] = useState(0);
-  const [sourceKind, setSourceKind] = useState("");
-  const [minCooccurrence, setMinCooccurrence] = useState(2);
-  const [tableCollapsed, setTableCollapsed] = useState(false);
+  const [showInspector, setShowInspector] = useState(false);
+  const [showUnconnected, setShowUnconnected] = useState(false);
 
-  // Active reasoning path state
-  const [activePath, setActivePath] = useState<string[] | null>(null);
-  const [highlightedPathNodes, setHighlightedPathNodes] = useState<Set<string>>(new Set());
+  // Search box state
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchOpen, setSearchOpen] = useState(false);
+  const searchBoxRef = useRef<HTMLDivElement>(null);
+  const { data: searchResults = [], isFetching: searchLoading } = useGraphSearch(searchQuery);
 
-  // API Hook for graph data
-  const { data: graphResponse } = useGraph({
-    sourceKind: sourceKind || undefined,
-    minCooccurrence,
-  });
-
-  const { nodes, links } = useMemo<{ nodes: GraphNode[]; links: GraphLink[] }>(() => {
-    if (!graphResponse) return { nodes: [], links: [] };
-    return {
-      nodes: graphResponse.nodes.map((n) => ({
-        id: n.id,
-        name: n.name,
-        type: (n.node_kind === "entity" ? n.type.toLowerCase() : n.node_kind) as GraphNode["type"],
-        node_kind: (n.node_kind === "query" || n.node_kind === "document"
-          ? n.node_kind
-          : "entity") as GraphNode["node_kind"],
-        description: n.description ?? n.name,
-        source_kind: n.source_kind ?? null,
-        source_kinds: n.source_kinds ?? [],
-        degree: n.degree ?? 0,
-        tier: 1,
-        ingested_at: n.ingested_at ?? null,
-      })),
-      links: graphResponse.links.map((l) => ({
-        source: l.source,
-        target: l.target,
-        relation: l.label,
-        tier: (l.tier as GraphLink["tier"]) ?? 1,
-        count: l.count ?? null,
-      })),
-    };
-  }, [graphResponse]);
-
-  const nodeCounts = useMemo(
-    () => ({
-      documents: nodes.filter((n) => n.node_kind === "document").length,
-      entities: nodes.filter((n) => n.node_kind === "entity").length,
-      queries: nodes.filter((n) => n.node_kind === "query").length,
-    }),
-    [nodes]
+  // Fetch & expand a group in place while keeping other groups collapsed/unchanged
+  const expandGroup = useCallback(
+    async (groupId: string) => {
+      if (expandedGroups[groupId]) return;
+      setExpandingGroupId(groupId);
+      try {
+        const detail = await queryClient.fetchQuery({
+          queryKey: ["graph-group-detail", groupId, 150],
+          queryFn: () => fetchGraphGroupDetail(groupId, 150),
+        });
+        setExpandedGroups((prev) => ({ ...prev, [groupId]: detail }));
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : "Failed to expand group");
+      } finally {
+        setExpandingGroupId((prev) => (prev === groupId ? null : prev));
+      }
+    },
+    [expandedGroups, queryClient]
   );
 
-  // Auto-select node if URL param provided
-  useEffect(() => {
-    if (initialNodeId) {
-      setSelectedNodeId(initialNodeId);
-    }
-  }, [initialNodeId]);
+  const collapseGroup = useCallback(
+    (groupId: string) => {
+      setExpandedGroups((prev) => {
+        const next = { ...prev };
+        delete next[groupId];
+        return next;
+      });
+      if (selectedNodeId && expandedGroups[groupId]?.nodes.some((n) => n.id === selectedNodeId)) {
+        setSelectedNodeId(null);
+        setNeighborTargetId(null);
+        setShowInspector(false);
+      }
+    },
+    [expandedGroups, selectedNodeId]
+  );
 
-  const selectedNode = useMemo(() => {
-    return nodes.find((n) => n.id === selectedNodeId) || null;
-  }, [nodes, selectedNodeId]);
-
-  // Handle node selection
-  const handleSelectNode = useCallback((nodeOrId: GraphNode | string) => {
-    const id = typeof nodeOrId === "string" ? nodeOrId : nodeOrId.id;
-    setSelectedNodeId(id);
+  const collapseAllGroups = useCallback(() => {
+    setExpandedGroups({});
+    setSelectedNodeId(null);
+    setNeighborTargetId(null);
+    setShowInspector(false);
   }, []);
 
-  // Breadth-first path discovery across the returned graph topology.
-  const handleFindPath = useCallback(
-    (sourceId: string, targetId: string) => {
-      const adjacency = new Map<string, string[]>();
-      const addEdge = (from: string, to: string) => {
-        const current = adjacency.get(from) ?? [];
-        if (!current.includes(to)) current.push(to);
-        adjacency.set(from, current);
-      };
+  // Support deep link from CommandMenu (/graph?entity=...&group=...)
+  useEffect(() => {
+    const entityParam = searchParams.get("entity");
+    const groupParam = searchParams.get("group");
+    if (!entityParam && !groupParam) return;
 
-      links.forEach((l) => {
-        const source = typeof l.source === "object" ? (l.source as any).id : l.source;
-        const target = typeof l.target === "object" ? (l.target as any).id : l.target;
-        if (typeof source === "string" && typeof target === "string") {
-          addEdge(source, target);
-          addEdge(target, source);
+    const activate = async () => {
+      if (groupParam) {
+        if (groupParam === "grp_unconnected") {
+          setShowUnconnected(true);
         }
+        await expandGroup(groupParam);
+      }
+      if (entityParam) {
+        setSelectedNodeId(entityParam);
+        setNeighborTargetId(entityParam);
+        setShowInspector(true);
+      }
+    };
+    void activate();
+
+    const next = new URLSearchParams(searchParams);
+    next.delete("entity");
+    next.delete("group");
+    setSearchParams(next, { replace: true });
+  }, [searchParams, setSearchParams, expandGroup]);
+
+  // Close search dropdown when clicking outside
+  useEffect(() => {
+    const onMouseDown = (e: MouseEvent) => {
+      if (searchBoxRef.current && !searchBoxRef.current.contains(e.target as Node)) {
+        setSearchOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onMouseDown);
+    return () => document.removeEventListener("mousedown", onMouseDown);
+  }, []);
+
+  // Select a search hit: expand its group, center & highlight entity, load 1-hop neighbors
+  const handleSelectSearchHit = useCallback(
+    async (hit: GraphSearchResult) => {
+      setSearchOpen(false);
+      setSearchQuery(hit.name);
+      if (hit.group_id) {
+        if (hit.group_id === "grp_unconnected") {
+          setShowUnconnected(true);
+        }
+        await expandGroup(hit.group_id);
+      }
+      setSelectedNodeId(hit.entity_id);
+      setNeighborTargetId(hit.entity_id);
+      setShowInspector(true);
+    },
+    [expandGroup]
+  );
+
+  const unconnectedCount = useMemo(() => {
+    if (!groupsData) return 0;
+    if (typeof groupsData.unconnected_count === "number" && groupsData.unconnected_count > 0) {
+      return groupsData.unconnected_count;
+    }
+    return groupsData.groups
+      .filter((g) => g.is_unconnected || g.group_id === "grp_unconnected")
+      .reduce((acc, g) => acc + g.size, 0);
+  }, [groupsData]);
+
+  // Merge collapsed groups + expanded group members + loaded 1-hop neighbors
+  const { canvasNodes, canvasLinks, truncationMessages } = useMemo(() => {
+    const groups = groupsData?.groups ?? [];
+    const interEdges = groupsData?.edges ?? [];
+    const expandedIds = new Set(Object.keys(expandedGroups));
+
+    const nodeMap = new Map<string, GraphNode>();
+    const linkMap = new Map<string, GraphLink>();
+    const truncations: string[] = [];
+
+    // 1. Collapsed group bubbles (hide singletons group by default unless toggled on)
+    for (const g of groups) {
+      const isUnconnected = Boolean(g.is_unconnected || g.group_id === "grp_unconnected");
+      if (isUnconnected && !showUnconnected) continue;
+      if (expandedIds.has(g.group_id)) continue;
+      nodeMap.set(g.group_id, {
+        id: g.group_id,
+        name: g.label,
+        type: "group",
+        node_kind: "group",
+        description: isUnconnected
+          ? `Unconnected entities with no visible co-occurrence edges (${g.size}). Click to expand.`
+          : `Topic community "${g.label}" (${g.size} entities). Click to expand.`,
+        source_kind: null,
+        source_kinds: [],
+        degree: g.size,
+        group_id: g.group_id,
+        size: g.size,
+        top_entities: g.top_entities,
+        tier: 1,
       });
+    }
 
-      const queue: string[] = [sourceId];
-      const previous = new Map<string, string | null>([[sourceId, null]]);
-      let found = false;
+    // 2. Expanded group member nodes & intra-group edges
+    for (const detail of Object.values(expandedGroups)) {
+      if (detail.truncated) {
+        truncations.push(
+          `Group "${detail.label}" showing ${detail.shown_nodes} of ${detail.total_nodes} entities`
+        );
+      }
+      for (const n of detail.nodes) {
+        nodeMap.set(n.id, n);
+      }
+      for (const l of detail.links) {
+        const key = `${l.source}__${l.target}__${l.relation}`;
+        if (!linkMap.has(key)) linkMap.set(key, l);
+      }
+    }
 
-      while (queue.length > 0) {
-        const current = queue.shift()!;
-        if (current === targetId) {
-          found = true;
-          break;
-        }
-        for (const neighbor of adjacency.get(current) ?? []) {
-          if (!previous.has(neighbor)) {
-            previous.set(neighbor, current);
-            queue.push(neighbor);
-          }
+    // 3. Inter-group edges between still-collapsed groups
+    for (const edge of interEdges) {
+      if (nodeMap.has(edge.source) && nodeMap.has(edge.target)) {
+        const key = `${edge.source}__${edge.target}__INTER_GROUP`;
+        linkMap.set(key, {
+          source: edge.source,
+          target: edge.target,
+          relation: "INTER_GROUP",
+          tier: 2,
+          weight: edge.weight,
+          count: edge.weight,
+        });
+      }
+    }
+
+    // 4. 1-hop neighbor overlay (for searched / focused entity)
+    if (neighborsData) {
+      if (neighborsData.truncated) {
+        truncations.push(
+          `Neighbors capped at ${neighborsData.shown_neighbors} of ${neighborsData.total_neighbors}`
+        );
+      }
+      for (const n of neighborsData.nodes) {
+        if (!nodeMap.has(n.id)) {
+          nodeMap.set(n.id, n);
         }
       }
+      for (const l of neighborsData.links) {
+        const key = `${l.source}__${l.target}__${l.relation}`;
+        if (!linkMap.has(key)) {
+          linkMap.set(key, l);
+        }
+      }
+    }
 
-      if (!found) {
-        toast.error("No connected path discovered between these entities.");
+    return {
+      canvasNodes: Array.from(nodeMap.values()),
+      canvasLinks: Array.from(linkMap.values()),
+      truncationMessages: truncations,
+    };
+  }, [groupsData, expandedGroups, neighborsData, showUnconnected]);
+
+  const handleToggleUnconnected = useCallback(() => {
+    setShowUnconnected((prev) => {
+      const next = !prev;
+      if (!next && expandedGroups["grp_unconnected"]) {
+        collapseGroup("grp_unconnected");
+      }
+      return next;
+    });
+  }, [expandedGroups, collapseGroup]);
+
+  const selectedNode = useMemo(
+    () => canvasNodes.find((n) => n.id === selectedNodeId) || null,
+    [canvasNodes, selectedNodeId]
+  );
+
+  // Highlight selected entity + its direct neighbors on canvas
+  const highlightedNodes = useMemo(() => {
+    const s = new Set<string>();
+    if (!selectedNodeId) return s;
+    s.add(selectedNodeId);
+    if (neighborTargetId === selectedNodeId && neighborsData) {
+      for (const n of neighborsData.nodes) s.add(n.id);
+    }
+    return s;
+  }, [selectedNodeId, neighborTargetId, neighborsData]);
+
+  const handleSelectCanvasNode = useCallback(
+    (node: GraphNode) => {
+      if (node.node_kind === "group") {
+        void expandGroup(node.id);
         return;
       }
-
-      const path: string[] = [];
-      let cursor: string | null | undefined = targetId;
-      while (cursor) {
-        path.unshift(cursor);
-        cursor = previous.get(cursor);
-      }
-
-      setActivePath(path);
-      setHighlightedPathNodes(new Set(path));
-      toast.success(`Discovered ${path.length - 1}-hop reasoning path`);
+      setSelectedNodeId(node.id);
+      setNeighborTargetId(node.id);
+      setShowInspector(true);
     },
-    [links]
+    [expandGroup]
+  );
+
+  const handleSelectInspectorNode = useCallback(
+    (nodeId: string) => {
+      setSelectedNodeId(nodeId);
+      setNeighborTargetId(nodeId);
+      setShowInspector(true);
+    },
+    []
+  );
+
+  const expandedList = Object.values(expandedGroups);
+  const expandedGroupIds = useMemo(
+    () => new Set(Object.keys(expandedGroups)),
+    [expandedGroups]
   );
 
   return (
-    <div className="flex-1 flex flex-col h-full overflow-hidden bg-zinc-950 select-none">
-      {/* Single-line Top Toolbar */}
-      <div className="h-11 px-4 border-b border-zinc-800/80 bg-zinc-950/90 flex items-center justify-between gap-3 shrink-0">
+    <div className="flex flex-col h-full bg-zinc-950 overflow-hidden select-none">
+      {/* Top Graph Toolbar */}
+      <div className="min-h-12 py-1.5 border-b border-zinc-800/80 bg-zinc-950/90 backdrop-blur-md px-4 flex flex-wrap items-center justify-between gap-3 shrink-0 z-20">
         <div className="flex items-center gap-3">
-          {/* 2D / 3D Switcher */}
-          <Tabs
-            value={viewMode}
-            onValueChange={(val) => setViewMode(val as "2d" | "3d")}
-            className="w-auto"
-          >
-            <TabsList className="bg-zinc-900 border border-zinc-800 h-7 p-0.5">
-              <TabsTrigger value="2d" className="text-[11px] px-2 h-6">
-                2D
-              </TabsTrigger>
-              <TabsTrigger value="3d" className="text-[11px] px-2 h-6">
-                3D Bloom
-              </TabsTrigger>
-            </TabsList>
-          </Tabs>
-
-          {/* Color Encoding Toggle */}
-          <div className="hidden sm:flex items-center gap-1.5 text-xs text-zinc-400 border-l border-zinc-800/80 pl-3">
-            <span className="text-[10px] font-mono text-zinc-500 uppercase">Color:</span>
-            <ToggleGroup
-              type="single"
-              value={colorBy}
-              onValueChange={(val) => {
-                if (val) setColorBy(val as "type" | "tier");
-              }}
-              className="bg-zinc-900 border border-zinc-800 rounded-md p-0.5"
-            >
-              <ToggleGroupItem value="type" className="text-[10px] px-2 h-5 font-mono">
-                Type
-              </ToggleGroupItem>
-              <ToggleGroupItem value="tier" className="text-[10px] px-2 h-5 font-mono">
-                Tier
-              </ToggleGroupItem>
-            </ToggleGroup>
+          <div className="flex items-center gap-2 text-zinc-100 font-semibold text-sm">
+            <Network className="h-4 w-4 text-amber-400" />
+            <span className="tracking-tight">Graph Explorer</span>
           </div>
 
-          {/* Source-kind filter */}
-          <div className="hidden lg:flex items-center gap-1.5 text-xs text-zinc-400 border-l border-zinc-800/80 pl-3">
-            <span className="text-[10px] font-mono text-zinc-500 uppercase">Source:</span>
-            <select
-              value={sourceKind}
-              onChange={(event) => setSourceKind(event.target.value)}
-              className="h-6 rounded-md border border-zinc-800 bg-zinc-900 px-1.5 text-[10px] font-mono text-zinc-300 outline-none hover:bg-zinc-800 focus:border-amber-500/40"
-              aria-label="Filter graph by source kind"
-            >
-              <option value="">All</option>
-              <option value="document">Upload</option>
-              <option value="web">Web</option>
-              <option value="chat">Chat</option>
-              <option value="query">Query</option>
-              <option value="answer">Answer</option>
-            </select>
-          </div>
+          <Badge variant="secondary" className="font-mono text-[10px] text-zinc-400 tabular-nums">
+            {groupsData
+              ? `${groupsData.groups.filter((g) => !(g.is_unconnected || g.group_id === "grp_unconnected") || showUnconnected).length} groups · ${groupsData.total_entities} entities`
+              : "Loading groups..."}
+          </Badge>
 
-          {/* Minimum co-occurrence count (Postgres mention aggregates) */}
-          <div className="hidden lg:flex items-center gap-1.5 text-xs text-zinc-400 border-l border-zinc-800/80 pl-3">
-            <span className="text-[10px] font-mono text-zinc-500 uppercase">Min co-occur:</span>
-            <select
-              value={minCooccurrence}
-              onChange={(event) => setMinCooccurrence(Number(event.target.value))}
-              className="h-6 rounded-md border border-zinc-800 bg-zinc-900 px-1.5 text-[10px] font-mono text-zinc-300 outline-none hover:bg-zinc-800 focus:border-amber-500/40"
-              aria-label="Filter graph edges by minimum co-occurrence count"
+          {groupsData?.cached && (
+            <Badge
+              variant="outline"
+              className="font-mono text-[10px] text-emerald-400 border-emerald-500/30"
             >
-              {[0, 1, 2, 3, 5, 10].map((value) => (
-                <option key={value} value={value}>
-                  {value}
-                </option>
-              ))}
-            </select>
-          </div>
+              cached
+            </Badge>
+          )}
         </div>
 
-        {/* Muted Tabular Stats Bar & Actions */}
-        <div className="flex items-center gap-3">
-          {graphResponse?.showing ? (
-            <span className="hidden lg:inline text-xs font-mono text-amber-300/90 tabular-nums">
-              {graphResponse.showing}
-            </span>
-          ) : null}
-          <span className="hidden lg:inline text-xs font-mono text-zinc-400 tabular-nums">
-            {nodeCounts.documents} docs · {nodeCounts.entities} entities ·{" "}
-            {nodeCounts.queries} queries · {links.length} edges
-          </span>
+        {/* Search Box */}
+        <div ref={searchBoxRef} className="relative flex-1 max-w-md min-w-[220px]">
+          <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-zinc-500" />
+          <input
+            type="text"
+            value={searchQuery}
+            onFocus={() => setSearchOpen(true)}
+            onChange={(e) => {
+              setSearchQuery(e.target.value);
+              setSearchOpen(true);
+            }}
+            placeholder="Search visible entities to locate & expand..."
+            className="w-full h-8 pl-8 pr-8 rounded-md bg-zinc-900 border border-zinc-800 text-xs text-zinc-200 placeholder:text-zinc-500 focus:outline-none focus:border-amber-500/60"
+            aria-label="Search entities"
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => {
+                setSearchQuery("");
+                setSearchOpen(false);
+              }}
+              className="absolute right-2 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-zinc-200 cursor-pointer"
+              title="Clear search"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
+
+          {searchOpen && searchQuery.trim().length > 0 && (
+            <div className="absolute left-0 right-0 top-9 z-40 rounded-lg border border-zinc-800 bg-zinc-950/95 backdrop-blur-md shadow-2xl max-h-72 overflow-y-auto p-1">
+              {searchLoading ? (
+                <div className="flex items-center gap-2 p-2.5 text-xs text-zinc-400">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-amber-400" />
+                  <span>Searching entities...</span>
+                </div>
+              ) : searchResults.length === 0 ? (
+                <div className="p-2.5 text-xs text-zinc-500">
+                  No visible entities match "{searchQuery}".
+                </div>
+              ) : (
+                searchResults.map((hit) => (
+                  <button
+                    key={hit.entity_id}
+                    type="button"
+                    onClick={() => void handleSelectSearchHit(hit)}
+                    className="w-full text-left px-2.5 py-2 rounded-md hover:bg-zinc-900 transition-colors flex items-center justify-between gap-2 cursor-pointer"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-xs font-medium text-zinc-100 truncate">{hit.name}</div>
+                      <div className="text-[10px] font-mono text-zinc-500 truncate">
+                        {hit.entity_type} · {hit.group_label}
+                      </div>
+                    </div>
+                    <Badge variant="outline" className="text-[10px] font-mono text-indigo-300 shrink-0">
+                      deg {hit.degree}
+                    </Badge>
+                  </button>
+                ))
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Canvas Actions */}
+        <div className="flex items-center gap-2">
+          {unconnectedCount > 0 && (
+            <button
+              type="button"
+              onClick={handleToggleUnconnected}
+              aria-pressed={showUnconnected}
+              className={`h-7 px-2.5 rounded-md border text-xs font-mono flex items-center gap-1.5 transition-colors cursor-pointer ${
+                showUnconnected
+                  ? "border-amber-500/50 bg-amber-500/15 text-amber-300"
+                  : "border-zinc-800 bg-zinc-900 hover:bg-zinc-800 text-zinc-400 hover:text-zinc-200"
+              }`}
+              title="Toggle entities with no visible co-occurrence edges"
+            >
+              Unconnected ({unconnectedCount})
+            </button>
+          )}
+
+          {expandedList.length > 0 && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={collapseAllGroups}
+              className="h-7 text-xs font-mono border-indigo-500/40 bg-indigo-500/10 text-indigo-300 hover:bg-indigo-500/20 px-2.5 cursor-pointer"
+            >
+              <Minimize2 className="h-3 w-3 mr-1" />
+              Collapse ({expandedList.length})
+            </Button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setColorBy(colorBy === "type" ? "tier" : "type")}
+            className="h-7 px-2.5 rounded-md border border-zinc-800 bg-zinc-900 hover:bg-zinc-800 text-xs font-mono text-zinc-300 flex items-center gap-1.5 transition-colors cursor-pointer"
+            title="Toggle coloring by Node Type or Provenance Tier"
+          >
+            <Layers className="h-3 w-3 text-amber-400" />
+            {colorBy === "type" ? "Color: Type" : "Color: Tier"}
+          </button>
 
           <Button
             variant="outline"
             size="sm"
             onClick={() => setZoomTrigger((prev) => prev + 1)}
-            className="h-7 text-[11px] font-mono border-zinc-800 bg-zinc-900 hover:bg-zinc-800 text-zinc-300 px-2"
+            className="h-7 text-xs font-mono border-zinc-800 bg-zinc-900 hover:bg-zinc-800 text-zinc-300 px-2 cursor-pointer"
+            title="Zoom to fit graph"
           >
-            <Maximize2 className="h-3 w-3 mr-1" />
-            Fit
-          </Button>
-
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => {
-              setActivePath(null);
-              setHighlightedPathNodes(new Set());
-              setSelectedNodeId(null);
-              setSourceKind("");
-              setMinCooccurrence(2);
-              setZoomTrigger((prev) => prev + 1);
-              toast.info("Knowledge graph view reset");
-            }}
-            className="h-7 text-[11px] font-mono border-zinc-800 bg-zinc-900 hover:bg-zinc-800 text-zinc-300 px-2"
-          >
-            <RotateCcw className="h-3 w-3 mr-1" />
-            Reset
+            <ZoomIn className="h-3.5 w-3.5" />
           </Button>
         </div>
       </div>
 
-      {/* Main Resizable Panel Structure */}
-      <div className="flex-1 min-h-0">
-        <ResizablePanelGroup orientation="vertical">
-          {/* Top Panel: Canvas + Docked Inspector */}
-          <ResizablePanel defaultSize={tableCollapsed ? "96%" : "68%"} minSize="40%">
-            <ResizablePanelGroup orientation="horizontal">
-              {/* Canvas Area (fills) */}
-              <ResizablePanel defaultSize="70%" minSize="50%" className="relative">
-                <div className="relative w-full h-full bg-[#09090b] overflow-hidden">
-                  {viewMode === "2d" ? (
-                    <GraphCanvas2D
-                      nodes={nodes}
-                      links={links}
-                      colorBy={colorBy}
-                      selectedNodeId={selectedNodeId}
-                      activePath={activePath}
-                      highlightedPathNodes={highlightedPathNodes}
-                      onSelectNode={handleSelectNode}
-                      zoomToTrigger={zoomTrigger}
-                    />
-                  ) : (
-                    <Suspense
-                      fallback={
-                        <div className="w-full h-full flex items-center justify-center text-zinc-500 font-mono text-xs">
-                          Loading 3D Engine & UnrealBloom...
-                        </div>
-                      }
-                    >
-                      <LazyGraphCanvas3D
-                        nodes={nodes}
-                        links={links}
-                        colorBy={colorBy}
-                        selectedNodeId={selectedNodeId}
-                        activePath={activePath}
-                        highlightedPathNodes={highlightedPathNodes}
-                        onSelectNode={handleSelectNode}
-                        zoomToTrigger={zoomTrigger}
-                      />
-                    </Suspense>
-                  )}
-
-                  {/* Bottom-Left Collapsible Legend */}
-                  <GraphLegend colorBy={colorBy} />
-
-                  {/* Bottom-Right Minimap */}
-                  <GraphMinimap
-                    nodes={nodes}
-                    links={links}
-                    selectedNodeId={selectedNodeId}
-                  />
-                </div>
-              </ResizablePanel>
-
-              {/* Resizable Divider between Canvas and Inspector */}
-              <ResizableHandle withHandle orientation="horizontal" />
-
-              {/* Docked Inspector Panel (Non-modal) */}
-              <ResizablePanel
-                defaultSize="30%"
-                minSize="20%"
-                maxSize="45%"
-                collapsible
-              >
-                <NodeInspectorPanel
-                  node={selectedNode}
-                  nodes={nodes}
-                  links={links}
-                  onSelectNode={(id) => setSelectedNodeId(id)}
-                  onFindPath={handleFindPath}
-                  onClose={() => setSelectedNodeId(null)}
-                />
-              </ResizablePanel>
-            </ResizablePanelGroup>
-          </ResizablePanel>
-
-          {/* Resizable Divider between Canvas and Entity Table with toggle button */}
-          <div className="relative flex items-center justify-center">
-            <ResizableHandle withHandle orientation="vertical" className="w-full" />
-            <button
-              onClick={() => setTableCollapsed(!tableCollapsed)}
-              className="absolute z-20 px-2 py-0.5 rounded-full border border-zinc-700 bg-zinc-900 text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 transition-colors text-[10px] font-mono flex items-center gap-1 cursor-pointer shadow-md"
-              title={tableCollapsed ? "Expand Entity Table" : "Collapse Entity Table"}
+      {/* Expanded group chips + truncation notices */}
+      {(expandedList.length > 0 || truncationMessages.length > 0) && (
+        <div className="border-b border-zinc-800/70 bg-zinc-950/80 px-4 py-1.5 flex flex-wrap items-center gap-2 text-[11px] shrink-0">
+          {expandedList.map((g) => (
+            <span
+              key={g.group_id}
+              className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full border border-indigo-500/40 bg-indigo-500/15 text-indigo-200 font-mono"
             >
-              <TableIcon className="h-3 w-3" />
-              <span>Table</span>
-              {tableCollapsed ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
-            </button>
-          </div>
+              <span>
+                {g.label} ({g.shown_nodes})
+              </span>
+              <button
+                type="button"
+                onClick={() => collapseGroup(g.group_id)}
+                className="text-indigo-300 hover:text-white cursor-pointer"
+                title={`Collapse ${g.label}`}
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </span>
+          ))}
+          {truncationMessages.map((msg) => (
+            <span
+              key={msg}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-amber-500/40 bg-amber-500/10 text-amber-300 font-mono"
+            >
+              {msg}
+            </span>
+          ))}
+        </div>
+      )}
 
-          {/* Bottom Panel: Collapsible Entity Table */}
-          {!tableCollapsed && (
-            <ResizablePanel defaultSize="32%" minSize="14%" collapsible>
-              <EntityTable
-                nodes={nodes}
-                selectedNodeId={selectedNodeId}
-                onSelectNode={(id) => setSelectedNodeId(id)}
-              />
-            </ResizablePanel>
+      {/* Main Canvas + Inspector Layout */}
+      <div className="flex-1 flex min-h-0 overflow-hidden">
+        <div className="relative flex-1 min-w-0 h-full overflow-hidden">
+          {isLoading ? (
+            <div className="flex flex-col items-center justify-center h-full text-zinc-400 space-y-3">
+              <Loader2 className="h-7 w-7 animate-spin text-amber-400" />
+              <div className="text-sm font-medium text-zinc-200">
+                Computing topic communities...
+              </div>
+              <div className="text-xs text-zinc-500">
+                Building your ACL-filtered entity graph and clustering topics
+              </div>
+            </div>
+          ) : error ? (
+            <div className="flex flex-col items-center justify-center h-full p-6 text-center space-y-3">
+              <AlertCircle className="h-8 w-8 text-rose-500" />
+              <div className="text-sm font-medium text-zinc-200">Failed to load graph</div>
+              <div className="text-xs text-zinc-400 max-w-md">{String(error)}</div>
+              <Button size="sm" variant="outline" onClick={() => void refetch()}>
+                Retry
+              </Button>
+            </div>
+          ) : canvasNodes.length === 0 ? (
+            (groupsData?.groups.length ?? 0) > 0 && unconnectedCount > 0 ? (
+              <div className="flex flex-col items-center justify-center h-full p-6 text-center space-y-3">
+                <Network className="h-10 w-10 text-zinc-700" />
+                <div className="text-sm font-medium text-zinc-200">
+                  All {unconnectedCount} visible entities are unconnected
+                </div>
+                <p className="text-xs text-zinc-500 max-w-sm">
+                  Isolated entities with no visible edges are collapsed into the Unconnected group.
+                </p>
+                <Button
+                  size="sm"
+                  onClick={() => setShowUnconnected(true)}
+                  className="bg-amber-500 hover:bg-amber-400 text-zinc-950 font-semibold cursor-pointer"
+                >
+                  Show Unconnected ({unconnectedCount})
+                </Button>
+              </div>
+            ) : (
+              <div className="flex flex-col items-center justify-center h-full p-6 text-center space-y-3">
+                <Network className="h-10 w-10 text-zinc-700" />
+                <div className="text-sm font-medium text-zinc-200">No documents indexed yet</div>
+                <p className="text-xs text-zinc-500 max-w-sm">
+                  Upload and index documents to extract entities and explore topic communities here.
+                </p>
+                <Button
+                  size="sm"
+                  onClick={() => navigate("/documents")}
+                  className="bg-amber-500 hover:bg-amber-400 text-zinc-950 font-semibold cursor-pointer"
+                >
+                  <Upload className="h-3.5 w-3.5 mr-1.5" />
+                  Go to Documents
+                </Button>
+              </div>
+            )
+          ) : (
+            <GraphCanvas2D
+              nodes={canvasNodes}
+              links={canvasLinks}
+              colorBy={colorBy}
+              selectedNodeId={selectedNodeId}
+              onSelectNode={handleSelectCanvasNode}
+              onExpandNeighbors={(node) => {
+                setSelectedNodeId(node.id);
+                setNeighborTargetId(node.id);
+                setShowInspector(true);
+              }}
+              activePath={null}
+              highlightedPathNodes={highlightedNodes}
+              zoomToTrigger={zoomTrigger}
+            />
           )}
-        </ResizablePanelGroup>
+
+          {expandingGroupId && (
+            <div className="absolute top-4 left-1/2 -translate-x-1/2 z-20 px-3 py-1.5 rounded-full border border-indigo-500/40 bg-zinc-950/90 text-xs font-mono text-indigo-200 flex items-center gap-2 shadow-lg">
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-400" />
+              Expanding topic group...
+            </div>
+          )}
+
+          {canvasNodes.length > 0 && (
+            <>
+              <GraphLegend colorBy={colorBy} />
+              <GraphMinimap
+                nodes={canvasNodes}
+                links={canvasLinks}
+                selectedNodeId={selectedNodeId}
+              />
+              <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-10 pointer-events-none hidden md:block">
+                <div className="px-3 py-1 rounded-full border border-zinc-800/80 bg-zinc-950/80 backdrop-blur-sm text-[11px] font-mono text-zinc-400">
+                  Click a group to expand · Hover an edge for relation label
+                </div>
+              </div>
+            </>
+          )}
+        </div>
+
+        {/* Right Side Panel: Entity / Detail Inspector */}
+        {showInspector && (
+          <div className="w-[360px] shrink-0 h-full overflow-hidden">
+            <NodeInspectorPanel
+              node={selectedNode}
+              nodes={canvasNodes}
+              links={canvasLinks}
+              onSelectNode={handleSelectInspectorNode}
+              onExpandGroup={(gid) => void expandGroup(gid)}
+              onCollapseGroup={collapseGroup}
+              expandedGroupIds={expandedGroupIds}
+              onLoadNeighbors={(eid) => {
+                setSelectedNodeId(eid);
+                setNeighborTargetId(eid);
+              }}
+              onClose={() => setShowInspector(false)}
+            />
+          </div>
+        )}
       </div>
     </div>
   );

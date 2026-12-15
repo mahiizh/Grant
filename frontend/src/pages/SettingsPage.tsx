@@ -1,8 +1,7 @@
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "../components/ui/card";
 import { Badge } from "../components/ui/badge";
-import { Database, Cpu, Palette, SlidersHorizontal } from "lucide-react";
-import { useApp } from "../context/AppContext";
-import { useSettingsApi, useUpdateSettings } from "../lib/api/hooks/useSettingsApi";
+import { Database, Cpu } from "lucide-react";
+import { useSettingsApi } from "../lib/api/hooks/useSettingsApi";
 import { QueryState } from "../components/ui/QueryState";
 
 const STORE_LABELS: Record<string, { name: string; detail: string; color: string }> = {
@@ -29,14 +28,7 @@ const STORE_LABELS: Record<string, { name: string; detail: string; color: string
 };
 
 export function SettingsPage() {
-  const { canvasTheme, setCanvasTheme } = useApp();
   const { data: settingsData, isLoading, error, refetch } = useSettingsApi();
-  const updateSettingsMutation = useUpdateSettings();
-
-  const handleCanvasThemeChange = (theme: "dark" | "match") => {
-    setCanvasTheme(theme);
-    updateSettingsMutation.mutate({ canvas_theme: theme });
-  };
 
   return (
     <div className="flex-1 p-6 overflow-y-auto">
@@ -44,7 +36,7 @@ export function SettingsPage() {
         <div>
           <h1 className="text-xl font-semibold tracking-tight text-zinc-100">Settings & Stores</h1>
           <p className="text-sm text-zinc-400 mt-1">
-            Store health, measured latency, and runtime defaults reported by the backend.
+            Store health and measured latency reported by the backend.
           </p>
         </div>
 
@@ -100,77 +92,9 @@ export function SettingsPage() {
                   </div>
                 </CardContent>
               </Card>
-
-              {/* Runtime Defaults */}
-              <Card className="bg-zinc-950/40 border-zinc-800">
-                <CardHeader>
-                  <div className="flex items-center gap-2">
-                    <SlidersHorizontal className="h-4 w-4 text-amber-400" />
-                    <CardTitle className="text-sm font-medium">Runtime Defaults</CardTitle>
-                  </div>
-                  <CardDescription className="text-xs">
-                    Defaults applied to graph views.
-                  </CardDescription>
-                </CardHeader>
-                <CardContent>
-                  <div className="p-3 rounded-lg border border-zinc-800 bg-zinc-900/40">
-                    <div className="text-xs text-zinc-400">Canvas Theme</div>
-                    <div className="text-base font-semibold text-zinc-100 font-mono mt-1">
-                      {data.canvas_theme}
-                    </div>
-                    <div className="text-[10px] text-zinc-500 mt-0.5">Graph viewport rendering mode</div>
-                  </div>
-                </CardContent>
-              </Card>
             </>
           )}
         </QueryState>
-
-        {/* Canvas Display Appearance */}
-        <Card className="bg-zinc-950/40 border-zinc-800">
-          <CardHeader>
-            <div className="flex items-center gap-2">
-              <Palette className="h-4 w-4 text-amber-400" />
-              <CardTitle className="text-sm font-medium">Canvas Background Appearance</CardTitle>
-            </div>
-            <CardDescription className="text-xs">
-              Configure graph viewport canvas rendering mode for light and dark themes.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-              <button
-                type="button"
-                onClick={() => handleCanvasThemeChange("dark")}
-                className={`p-3 rounded-lg border text-left transition-all cursor-pointer ${
-                  canvasTheme === "dark"
-                    ? "border-amber-400 bg-amber-500/10 text-zinc-100 shadow-[0_0_8px_rgba(245,158,11,0.2)]"
-                    : "border-zinc-800 bg-zinc-900/40 text-zinc-400 hover:text-zinc-200"
-                }`}
-              >
-                <div className="font-semibold text-zinc-200">Dark (#09090b) [Recommended]</div>
-                <div className="text-[11px] text-zinc-400 mt-1">
-                  Keeps deep dark canvas background in all themes for maximum neon glow & particle contrast.
-                </div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => handleCanvasThemeChange("match")}
-                className={`p-3 rounded-lg border text-left transition-all cursor-pointer ${
-                  canvasTheme === "match"
-                    ? "border-amber-400 bg-amber-500/10 text-zinc-100 shadow-[0_0_8px_rgba(245,158,11,0.2)]"
-                    : "border-zinc-800 bg-zinc-900/40 text-zinc-400 hover:text-zinc-200"
-                }`}
-              >
-                <div className="font-semibold text-zinc-200">Match Theme (Adaptive)</div>
-                <div className="text-[11px] text-zinc-400 mt-1">
-                  Adapts canvas background to match the dashboard theme (light in light mode, dark in dark mode).
-                </div>
-              </button>
-            </div>
-          </CardContent>
-        </Card>
 
         {/* Runtime Environment */}
         <Card className="bg-zinc-950/40 border-zinc-800">

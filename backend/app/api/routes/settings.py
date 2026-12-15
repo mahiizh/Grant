@@ -1,5 +1,4 @@
 import time
-from typing import Any
 
 import redis.asyncio as aioredis
 from fastapi import APIRouter
@@ -14,12 +13,10 @@ from app.db.postgres import get_engine
 
 router = APIRouter(prefix="/settings", tags=["settings"])
 
-_settings_state: dict[str, Any] = {"canvas_theme": "dark"}
-
 
 @router.get("", response_model=SettingsResponse)
 async def get_system_settings() -> SettingsResponse:
-    """Retrieve system settings, ACL scopes, store health, and defaults."""
+    """Retrieve system settings, ACL scopes, and live store health."""
     settings = get_settings()
     assert_writable_stores(settings)
 
@@ -89,7 +86,6 @@ async def get_system_settings() -> SettingsResponse:
 
     return SettingsResponse(
         shared_scopes=sorted(all_scopes),
-        canvas_theme=str(_settings_state["canvas_theme"]),
         stores=stores,
     )
 
@@ -98,8 +94,6 @@ async def get_system_settings() -> SettingsResponse:
 async def update_system_settings(
     request: UpdateSettingsRequest,
 ) -> SettingsResponse:
-    """Update UI defaults. Shared scopes are credentials, not editable settings."""
-    if request.canvas_theme is not None:
-        _settings_state["canvas_theme"] = request.canvas_theme
-
+    """Compatibility endpoint; shared scopes are credentials, not editable settings."""
+    _ = request
     return await get_system_settings()
