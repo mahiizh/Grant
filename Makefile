@@ -1,4 +1,4 @@
-.PHONY: help dev migrate test test-unit test-int test-gate eval eval-zero-leak eval-compare lint format typecheck check up down logs ps clean frontend-dev frontend-build
+.PHONY: help dev migrate test test-unit test-int test-gate eval eval-zero-leak eval-compare perf-baseline lint format typecheck check up down logs ps clean frontend-dev frontend-build
 
 # Keep Compose and the backend on the same env file. Fall back to .env.example
 # so `make up` still works before the first `cp .env.example .env`.
@@ -59,7 +59,7 @@ test-gate:
 	$(MAKE) eval-zero-leak
 
 worker:
-	uv run --directory backend python -m app.indexing.outbox_worker
+	uv run --env-file dev-writes.env --directory backend python -m app.indexing.outbox_worker
 
 worker-ingest:
 	uv run --env-file dev-writes.env --directory backend python -m app.workers.ingestion_worker
@@ -67,11 +67,13 @@ worker-ingest:
 migrate:
 	uv run --directory backend alembic upgrade head
 
+# OFFLINE EVAL ONLY: loads synthetic/practice corpus into live stores.
+# Normal app usage should ingest only user-uploaded documents via the UI/API.
 ingest: migrate
-	uv run --directory backend python -m app.ingestion.cli
+	uv run --env-file dev-writes.env --directory backend python -m app.ingestion.cli
 
 reconcile: migrate
-	uv run --directory backend python -m app.indexing.reconciler $(if $(REPAIR),--repair,)
+	uv run --env-file dev-writes.env --directory backend python -m app.indexing.reconciler $(if $(REPAIR),--repair,--dry-run)
 
 # Isolated evaluation: dedicated PostgreSQL DB + Qdrant collection, clean ingest,
 # then the golden test split. Extra flags: SPLIT=dev|test|all CONFIG=dense|sparse|hybrid|full|graph_forced
@@ -125,6 +127,25 @@ calibrate-judge:
 		$(if $(JUDGE_THRESHOLD),--judge-threshold $(JUDGE_THRESHOLD),) \
 		--write
 
+# Performance baseline on isolated eval stores (Batch 4A). Examples:
+#   make perf-baseline CORPUS_DIR=evals/corpus JSON_REPORT=... MD_REPORT=...
+perf-baseline:
+	uv run --directory backend python -m app.tools.perf_baseline \
+		--corpus-dir $(or $(CORPUS_DIR),$(CURDIR)/evals/corpus) \
+		$(if $(QUERIES_FILE),--queries-file $(QUERIES_FILE),) \
+		$(if $(PERF_ITERATIONS),--iterations $(PERF_ITERATIONS),) \
+		$(if $(PERF_WARMUP),--warmup $(PERF_WARMUP),) \
+		$(if $(filter 1 true yes,$(PERF_RETRIEVAL_ONLY)),--retrieval-only,) \
+		$(if $(filter 1 true yes,$(PERF_NO_CACHE)),--no-cache,) \
+		$(if $(filter 1 true yes,$(PERF_CLEAR_CACHE)),--clear-exact-cache,) \
+		$(if $(PERF_VIEWER_OWNER),--viewer-owner $(PERF_VIEWER_OWNER),) \
+		$(if $(PERF_VIEWER_SHARED_SCOPE),--viewer-shared-scope $(PERF_VIEWER_SHARED_SCOPE),) \
+		$(if $(filter 1 true yes,$(PERF_NO_ADMIN)),--no-admin,) \
+		$(if $(filter 1 true yes,$(PERF_SKIP_PREPARE)),--skip-prepare,) \
+		$(if $(filter 1 true yes,$(PERF_SKIP_ASK)),--skip-ask,) \
+		$(if $(filter 1 true yes,$(PERF_CACHE_INVALIDATION)),--include-cache-invalidation,) \
+		$(if $(JSON_REPORT),--json-report $(JSON_REPORT),) \
+		$(if $(MD_REPORT),--md-report $(MD_REPORT),)
 
 lint:
 	uv run --directory backend ruff check app tests
