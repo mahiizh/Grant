@@ -11,7 +11,7 @@ import base64
 import inspect
 import logging
 import uuid
-from collections.abc import Callable, Coroutine
+from collections.abc import Callable
 from datetime import UTC, datetime
 from functools import wraps
 from typing import Any, TypeVar
@@ -33,7 +33,7 @@ _provider: TracerProvider | None = None
 _LANGFUSE_KEY_WARNING_EMITTED = False
 _LANGFUSE_EXPORT_WARNING_EMITTED = False
 
-F = TypeVar("F", bound=Callable[..., Coroutine[Any, Any, Any]])
+F = TypeVar("F", bound=Callable[..., Any])
 
 
 class _LangfuseExportLogFilter(logging.Filter):
@@ -89,7 +89,7 @@ def build_tracer_provider(settings: Settings | None = None) -> TracerProvider:
         return provider
 
     _install_langfuse_export_log_filter()
-    token = base64.b64encode(f"{public_key}:{secret_key}".encode("utf-8")).decode("ascii")
+    token = base64.b64encode(f"{public_key}:{secret_key}".encode()).decode("ascii")
     endpoint = f"{settings.LANGFUSE_HOST.rstrip('/')}/api/public/otel/v1/traces"
     exporter = _LangfuseSpanExporter(
         endpoint=endpoint,

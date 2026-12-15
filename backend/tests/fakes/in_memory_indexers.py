@@ -38,9 +38,7 @@ class FakeQdrantIndexer:
 
     async def delete_by_doc_id(self, doc_id: str) -> int:
         to_delete = [
-            chunk_id
-            for chunk_id, record in self._store.items()
-            if record.get("doc_id") == doc_id
+            chunk_id for chunk_id, record in self._store.items() if record.get("doc_id") == doc_id
         ]
         for chunk_id in to_delete:
             del self._store[chunk_id]
@@ -200,8 +198,7 @@ class FakeNeo4jIndexer:
                 and edge.get("source_kind") != "chat"
             )
             is_doc_cooccur = (
-                edge.get("relation_type") == "CO_OCCURS"
-                and edge.get("doc_id") == doc_id
+                edge.get("relation_type") == "CO_OCCURS" and edge.get("doc_id") == doc_id
             )
             if is_doc_mention or is_doc_cooccur:
                 del self._edges[edge_id]
@@ -226,9 +223,7 @@ class FakeNeo4jIndexer:
                 "source_kind": source_kind,
             }
         for (source_id, target_id), count in cooccurrence_counts.items():
-            edge_id = self._edge_key(
-                source_id, "CO_OCCURS", target_id, suffix=f":{doc_id}"
-            )
+            edge_id = self._edge_key(source_id, "CO_OCCURS", target_id, suffix=f":{doc_id}")
             self._edges[edge_id] = {
                 "edge_id": edge_id,
                 "source_id": source_id,
@@ -273,7 +268,9 @@ class FakeNeo4jIndexer:
                 ("doc_id", doc_id),
                 ("source_id", source_id),
             ):
-                if value and value not in existing.setdefault("doc_ids" if key == "doc_id" else "source_ids", []):
+                if value and value not in existing.setdefault(
+                    "doc_ids" if key == "doc_id" else "source_ids", []
+                ):
                     existing["doc_ids" if key == "doc_id" else "source_ids"].append(value)
             aliases = [str(alias) for alias in props.get("aliases", []) if alias]
             existing_aliases = existing.setdefault("aliases", [])
@@ -315,7 +312,7 @@ class FakeNeo4jIndexer:
         edge_id = self._edge_key(source_id, relation, target_id, suffix=f":{chunk_id}")
         self._edges[edge_id] = {
             "edge_id": edge_id,
-            "source_id": source_id,
+            "source_id": props.get("source_id", source_id),
             "target_id": target_id,
             "relation_type": relation,
             "acl_scope": acl_scope or {},
@@ -323,7 +320,6 @@ class FakeNeo4jIndexer:
             "properties": props,
             "chunk_id": chunk_id,
             "doc_id": props.get("doc_id", ""),
-            "source_id": props.get("source_id", source_id),
         }
         return edge_id
 
@@ -347,16 +343,13 @@ class FakeNeo4jIndexer:
             "acl_scope": scope,
             "ingested_at": ingested_at,
         }
-        edge_id = self._edge_key(
-            message_id, "MENTIONS", entity_id, suffix=f":{source_id}"
-        )
+        edge_id = self._edge_key(message_id, "MENTIONS", entity_id, suffix=f":{source_id}")
         self._edges[edge_id] = {
             "edge_id": edge_id,
-            "source_id": message_id,
+            "source_id": source_id,
             "target_id": entity_id,
             "relation_type": "MENTIONS",
             "source_kind": "chat",
-            "source_id": source_id,
             "thread_id": thread_id,
             "acl_scope": scope,
         }
@@ -583,9 +576,7 @@ class FakeEntityVectorIndex:
         verified: bool = True,
         source_doc: str | None = None,
     ) -> None:
-        scope = acl_scope or (
-            ACLScope.owner(owner_user_id) if owner_user_id else ACLScope.public()
-        )
+        scope = acl_scope or (ACLScope.owner(owner_user_id) if owner_user_id else ACLScope.public())
         self._entities[entity_id] = {
             "entity_id": entity_id,
             "type_group": type_group,

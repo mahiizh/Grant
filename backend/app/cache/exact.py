@@ -114,8 +114,7 @@ class ExactCache:
                         score=ev_data.get("score", 1.0),
                         retrieval_method=method,
                         provenance=prov,
-                        evidence_id=ev_data.get("evidence_id")
-                        or f"ev_{ev_data['chunk_id']}",
+                        evidence_id=ev_data.get("evidence_id") or f"ev_{ev_data['chunk_id']}",
                         acl_scope=evidence_scope,
                     )
                 )

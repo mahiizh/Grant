@@ -9,7 +9,7 @@ from app.domain import Evidence
 class CitationCheckResult:
     """Outcome of validating claim-level citations in synthesized answers."""
 
-    is_valid: bool 
+    is_valid: bool
     cited_chunk_ids: list[str] = field(default_factory=list)
     invalid_chunk_ids: list[str] = field(default_factory=list)
     reason: str = "Citations verified successfully"
@@ -59,9 +59,7 @@ def verify_claim_citations(
 
     # Check that all cited chunk IDs actually exist in the retrieved evidence set.
     valid_evidence_ids = {ev.chunk_id for ev in evidence_list}
-    invalid_ids = [
-        citation for citation in cited_ids if citation not in valid_evidence_ids
-    ]
+    invalid_ids = [citation for citation in cited_ids if citation not in valid_evidence_ids]
 
     if invalid_ids:
         return CitationCheckResult(

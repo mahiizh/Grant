@@ -1,5 +1,6 @@
 import json
 from collections.abc import AsyncGenerator
+from datetime import UTC, datetime
 from typing import Any, cast
 
 import pytest
@@ -9,8 +10,6 @@ from app.cache.invalidation import CacheInvalidator
 from app.core.acl import ACLScope
 from app.db.models import Base
 from app.db.postgres import DocumentRepository
-from datetime import UTC, datetime
-
 from app.domain import Chunk, Document, Provenance
 from app.indexing import Neo4jIndexer, OutboxWorker, QdrantIndexer
 from app.indexing.deletion import verify_document_deleted

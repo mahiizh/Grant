@@ -164,9 +164,7 @@ async def requeue_failed_job(
         return job
 
 
-async def process_job(
-    job: IngestionJobRecord, *, now: datetime | None = None
-) -> bool:
+async def process_job(job: IngestionJobRecord, *, now: datetime | None = None) -> bool:
     """Parse, extract, resolve, index, and mark one job complete."""
     logger.info("Processing ingestion job %s for %s", job.job_id, job.document_id)
     try:
@@ -241,7 +239,12 @@ async def run_worker_loop(poll_interval: float = 0.25) -> None:
     """Poll for queued jobs forever, processing one at a time."""
     logger.info("Starting document ingestion worker...")
     settings = get_settings()
-    logger.info("Worker stores: db=%s qdrant=%s neo4j=%s", settings.POSTGRES_DB, settings.QDRANT_COLLECTION, settings.NEO4J_URI)
+    logger.info(
+        "Worker stores: db=%s qdrant=%s neo4j=%s",
+        settings.POSTGRES_DB,
+        settings.QDRANT_COLLECTION,
+        settings.NEO4J_URI,
+    )
     while True:
         try:
             job = await claim_next_job()

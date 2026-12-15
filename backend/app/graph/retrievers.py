@@ -37,10 +37,7 @@ def same_as_traversal_clause(
     source_pred, source_params = filter_criteria.to_cypher_predicate(source_alias)
     target_pred, target_params = filter_criteria.to_cypher_predicate(target_alias)
     params = {**source_params, **target_params}
-    clause = (
-        f"(type({rel_alias}) <> 'SAME_AS' "
-        f"OR (({source_pred}) AND ({target_pred})))"
-    )
+    clause = f"(type({rel_alias}) <> 'SAME_AS' OR (({source_pred}) AND ({target_pred})))"
     return clause, params
 
 
@@ -64,6 +61,11 @@ class GraphRetriever:
             settings.NEO4J_URI,
             auth=(settings.NEO4J_USER, settings.NEO4J_PASSWORD),
         )
+
+    def _require_driver(self) -> AsyncDriver:
+        if self.driver is None:
+            raise RuntimeError("GraphRetriever driver is not initialized")
+        return self.driver
 
     @staticmethod
     def _criteria(filter_criteria: RetrievalFilter | None) -> RetrievalFilter:
@@ -110,7 +112,9 @@ class GraphRetriever:
         ORDER BY length(path)
         LIMIT 1
         """
-        async with self.driver.session(database=get_settings().NEO4J_DATABASE) as session:
+        async with self._require_driver().session(
+            database=get_settings().NEO4J_DATABASE
+        ) as session:
             res = await session.run(
                 cypher,
                 start=start_entity_name.strip(),
@@ -160,7 +164,9 @@ class GraphRetriever:
         params.update({"tokens": tokens, "limit": max(top_k * 4, 20)})
 
         entity_ids: list[str] = []
-        async with self.driver.session(database=get_settings().NEO4J_DATABASE) as driver_session:
+        async with self._require_driver().session(
+            database=get_settings().NEO4J_DATABASE
+        ) as driver_session:
             seed_res = await driver_session.run(
                 f"""
                 MATCH (e:Entity)
@@ -228,15 +234,15 @@ class GraphRetriever:
                         .distinct()
                         .limit(max(top_k * 8, 40))
                     )
-                ).scalars().all()
+                )
+                .scalars()
+                .all()
             )
             payloads = await qdrant.get_chunks([str(chunk_id) for chunk_id in chunk_rows])
 
             by_doc: dict[str, list[Evidence]] = {}
             for chunk_id, payload in payloads.items():
-                ev = HybridRetriever._to_evidence(
-                    chunk_id, 0.95, payload, "graph", filter_criteria
-                )
+                ev = HybridRetriever._to_evidence(chunk_id, 0.95, payload, "graph", filter_criteria)
                 if ev is None:
                     continue
                 ev = ev.model_copy(update={"path": list(path_tokens)})
@@ -272,7 +278,9 @@ class GraphRetriever:
         RETURN e.id AS id, e.name AS name, e.entity_type AS type
         LIMIT $limit
         """
-        async with self.driver.session(database=get_settings().NEO4J_DATABASE) as session:
+        async with self._require_driver().session(
+            database=get_settings().NEO4J_DATABASE
+        ) as session:
             res = await session.run(cypher, q=query.strip(), limit=top_k, **params)
             return await res.data()
 
@@ -346,4 +354,5 @@ class GraphRetriever:
         return seeds
 
     async def close(self) -> None:
-        await self.driver.close()
+        if self.driver is not None:
+            await self.driver.close()

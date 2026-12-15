@@ -2,7 +2,7 @@ import asyncio
 import json
 import logging
 import time
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Mapping
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -19,6 +19,7 @@ from app.core.public_errors import (
 from app.observability.tracer import export_spans_to_db
 from app.orchestration.answer_metadata import build_answer_metadata
 from app.orchestration.budget import AskBudgetExceededError, run_with_ask_budget
+from app.orchestration.state import RAGState
 from app.orchestration.workflow import RAGOrchestrator
 
 logger = logging.getLogger(__name__)
@@ -44,11 +45,11 @@ def set_orchestrator(orchestrator: RAGOrchestrator) -> None:
     _orchestrator = orchestrator
 
 
-def _sse(event: str, payload: dict[str, Any]) -> str:
+def _sse(event: str, payload: Any) -> str:
     return f"event: {event}\ndata: {json.dumps(payload)}\n\n"
 
 
-def _build_response(request: QueryRequest, state: dict[str, Any]) -> QueryResponse:
+def _build_response(request: QueryRequest, state: Mapping[str, Any]) -> QueryResponse:
     """Build the common QueryResponse payload for JSON and SSE callers."""
     evidence_items = [
         EvidenceItem(
@@ -85,7 +86,7 @@ def _build_response(request: QueryRequest, state: dict[str, Any]) -> QueryRespon
     )
 
 
-async def _export_spans(state: dict[str, Any]) -> None:
+async def _export_spans(state: Mapping[str, Any]) -> None:
     trace_id = state.get("trace_id", "")
     spans = state.get("spans", [])
     if trace_id and spans:
@@ -117,9 +118,7 @@ async def query_pipeline(
             )
         )
     except AskBudgetExceededError as exc:
-        log_server_error(
-            logger, exc, operation="query", trace_id=new_error_trace_id()
-        )
+        log_server_error(logger, exc, operation="query", trace_id=new_error_trace_id())
         raise HTTPException(
             status_code=status.HTTP_504_GATEWAY_TIMEOUT,
             detail=public_error_payload(PublicErrorCode.ASK_BUDGET_EXCEEDED),
@@ -154,7 +153,7 @@ async def query_pipeline_stream(
     async def event_generator() -> AsyncGenerator[str, None]:
         yield _sse("stage", {"id": "generation", "label": "Generating answer", "status": "running"})
 
-        async def run_and_signal() -> dict[str, Any]:
+        async def run_and_signal() -> RAGState:
             try:
                 return await run_with_ask_budget(
                     orchestrator.run(
@@ -181,22 +180,14 @@ async def query_pipeline_stream(
 
             state = await task
         except AskBudgetExceededError as exc:
-            log_server_error(
-                logger, exc, operation="query stream", trace_id=new_error_trace_id()
-            )
+            log_server_error(logger, exc, operation="query stream", trace_id=new_error_trace_id())
             yield _sse(
                 "error",
-                {
-                    "detail": public_error_payload(
-                        PublicErrorCode.ASK_BUDGET_EXCEEDED
-                    )
-                },
+                {"detail": public_error_payload(PublicErrorCode.ASK_BUDGET_EXCEEDED)},
             )
             return
         except Exception as exc:
-            log_server_error(
-                logger, exc, operation="query stream", trace_id=new_error_trace_id()
-            )
+            log_server_error(logger, exc, operation="query stream", trace_id=new_error_trace_id())
             yield _sse(
                 "error",
                 {"detail": public_error_payload(PublicErrorCode.INTERNAL_ERROR)},

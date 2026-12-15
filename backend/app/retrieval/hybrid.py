@@ -189,7 +189,9 @@ class HybridRetriever:
         dense_enabled = bool(getattr(self.dense, "enabled", True))
         sparse_enabled = bool(getattr(self.sparse, "enabled", True))
         dense_degraded = dense_enabled and bool(getattr(self.dense, "last_search_degraded", False))
-        sparse_degraded = sparse_enabled and bool(getattr(self.sparse, "last_search_degraded", False))
+        sparse_degraded = sparse_enabled and bool(
+            getattr(self.sparse, "last_search_degraded", False)
+        )
         # Any partial store degradation among configured stores means the response must not be cached.
         self.last_search_degraded = dense_degraded or sparse_degraded
         dense_ranked_ids = [cid for cid, _, _ in dense_candidates]
@@ -244,12 +246,11 @@ class HybridRetriever:
         # When disabled, fused order with dense cosine scores is the decision
         # path. A timeout degrades the same way, never to rank-only RRF values.
         if rerank and get_settings().RERANK_ENABLED and evidence_list:
+
             async def _rerank() -> list[Evidence]:
                 rerank_async = getattr(self.reranker, "rerank_evidence_async", None)
                 if rerank_async is not None:
-                    return await rerank_async(
-                        query=query, candidates=evidence_list, top_k=top_k
-                    )
+                    return await rerank_async(query=query, candidates=evidence_list, top_k=top_k)
                 return await off_loop(
                     self.reranker.rerank_evidence,
                     query=query,
@@ -260,9 +261,7 @@ class HybridRetriever:
             started = time.perf_counter()
             try:
                 async with timed_stage("rerank"):
-                    return await asyncio.wait_for(
-                        _rerank(), timeout=self.rerank_timeout_seconds
-                    )
+                    return await asyncio.wait_for(_rerank(), timeout=self.rerank_timeout_seconds)
             except TimeoutError:
                 elapsed_ms = (time.perf_counter() - started) * 1000.0
                 logger.warning(

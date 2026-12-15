@@ -12,7 +12,7 @@ from langgraph.graph import END, StateGraph
 from app.cache.exact import ABSTENTION_CACHE_TTL_SECONDS, ExactCache
 from app.core.acl import ACLScope
 from app.core.config import get_settings
-from app.domain import Answer, Evidence, Provenance
+from app.domain import Answer, Evidence
 from app.graph.retrievers import GraphRetriever
 from app.history.service import QueryHistory, get_query_history
 from app.llm.citations import verify_claim_citations
@@ -22,7 +22,6 @@ from app.observability.stage_timing import (
     end_stage_timings,
     record_stage,
     start_stage_timings,
-    timed_async_stage,
     timed_stage,
     timing_snapshot,
 )
@@ -59,8 +58,7 @@ MAX_GENERATION_ATTEMPTS = 1
 # "insufficient context" from a normal answer and apply the answer policy.
 NOT_FOUND_MARKER = "NOT_FOUND"
 ABSTENTION_ANSWER = (
-    "I do not have sufficient information in the provided documentation "
-    "to answer this question."
+    "I do not have sufficient information in the provided documentation to answer this question."
 )
 GUARD_SPAN = "Generation Guard: rejected unsupported answer"
 CACHE_GUARD_SPAN = "Exact Cache: rejected invalid cached answer"
@@ -115,7 +113,9 @@ MULTI_HOP_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"\b(incident|postmortem|outage)\b.*\b(root cause|failed|impact)", re.IGNORECASE),
     re.compile(r"\bwhat service failed\b", re.IGNORECASE),
     re.compile(r"\bwho was assigned the remediation\b", re.IGNORECASE),
-    re.compile(r"\bconnected to|related to|linked to\b.*\b(incident|change|service)", re.IGNORECASE),
+    re.compile(
+        r"\bconnected to|related to|linked to\b.*\b(incident|change|service)", re.IGNORECASE
+    ),
 )
 
 GLOBAL_PATTERNS: tuple[re.Pattern[str], ...] = (
@@ -287,9 +287,7 @@ class RAGOrchestrator:
             answer_policy = state.get("answer_policy", "grounded_only")
             retrieval_mode = state.get("retrieval_mode")
             use_rerank = bool(state.get("use_rerank", True))
-            index_version = self.exact_cache.current_index_version(
-                state.get("owner_user_id")
-            )
+            index_version = self.exact_cache.current_index_version(state.get("owner_user_id"))
 
             hit = self.exact_cache.get(
                 query,
@@ -302,9 +300,7 @@ class RAGOrchestrator:
                 use_rerank=use_rerank,
             )
             if hit is not None:
-                cached_source_kind = getattr(
-                    hit, "source_kind", state.get("source_kind", "docs")
-                )
+                cached_source_kind = getattr(hit, "source_kind", state.get("source_kind", "docs"))
                 cached_citations = verify_claim_citations(
                     answer_text=hit.answer or "",
                     evidence_list=hit.evidence,
@@ -387,9 +383,7 @@ class RAGOrchestrator:
                         for item in payload["evidence"]
                         if _passes_evidence_gate(item, settings)
                     ]
-                retrieval_ms = round(
-                    (time.perf_counter() - retrieval_start) * 1000.0, 2
-                )
+                retrieval_ms = round((time.perf_counter() - retrieval_start) * 1000.0, 2)
                 payload["retrieval_latency_ms"] = retrieval_ms
                 record_stage("retrieve", retrieval_ms)
                 return payload
@@ -582,8 +576,10 @@ class RAGOrchestrator:
                     }
                 )
 
-            if config == "full" and requested_mode == "vector" and hasattr(
-                self.hybrid_retriever, "search_dense"
+            if (
+                config == "full"
+                and requested_mode == "vector"
+                and hasattr(self.hybrid_retriever, "search_dense")
             ):
                 retrieval_degraded = False
                 try:
@@ -807,9 +803,7 @@ class RAGOrchestrator:
             mock_ans: str | None = None
             if settings.APP_ENV == "test" and not settings.GEMINI_API_KEY:
                 if source_kind == "unverified":
-                    mock_ans = (
-                        "Unverified: I do not have retrieved documents for this question."
-                    )
+                    mock_ans = "Unverified: I do not have retrieved documents for this question."
                 elif evidence:
                     chunk_citations = " ".join(f"[{ev.chunk_id}]" for ev in evidence[:2])
                     mock_ans = (
@@ -844,10 +838,7 @@ class RAGOrchestrator:
             )
 
             policy = state.get("answer_policy", "grounded_only")
-            not_found = (
-                source_kind == "docs"
-                and NOT_FOUND_MARKER in resp.content.strip().upper()
-            )
+            not_found = source_kind == "docs" and NOT_FOUND_MARKER in resp.content.strip().upper()
             if not_found:
                 spans.append(
                     {
@@ -857,10 +848,7 @@ class RAGOrchestrator:
                         "start_ms": 62.0,
                         "duration_ms": 0.0,
                         "status": "warning",
-                        "meta": (
-                            "Grounded context did not answer the question; "
-                            f"policy={policy}"
-                        ),
+                        "meta": (f"Grounded context did not answer the question; policy={policy}"),
                     }
                 )
                 return {
@@ -899,10 +887,7 @@ class RAGOrchestrator:
                         "start_ms": 62.0,
                         "duration_ms": 0.0,
                         "status": "warning",
-                        "meta": (
-                            f"reason={guard_reason}; "
-                            f"citation_check={cit_result.reason}"
-                        ),
+                        "meta": (f"reason={guard_reason}; citation_check={cit_result.reason}"),
                     }
                 )
                 return {

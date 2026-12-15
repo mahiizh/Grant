@@ -379,9 +379,7 @@ class Neo4jIndexer:
         """
         async with self.driver.session(database=self.database) as session:
             for entity_id in ids:
-                row = await (
-                    await session.run(read_cypher, entity_id=entity_id)
-                ).single()
+                row = await (await session.run(read_cypher, entity_id=entity_id)).single()
                 if not row:
                     continue
 
@@ -436,7 +434,9 @@ class Neo4jIndexer:
                     scope_key=scope.scope_key(),
                     is_public=not scope.owner_user_ids and not scope.shared_scopes,
                     source_kinds=source_kinds,
-                    source_kind="web" if "web" in source_kinds else (source_kinds[0] if source_kinds else "document"),
+                    source_kind="web"
+                    if "web" in source_kinds
+                    else (source_kinds[0] if source_kinds else "document"),
                 )
 
     async def merge_chat_mention(
@@ -622,19 +622,17 @@ class Neo4jIndexer:
                 r.evidence_id = $evidence_id
             """
             for cite in cites:
-                source_id = cite.get("source_id")
-                if not source_id:
+                cite_source_id = cite.get("source_id")
+                if not cite_source_id:
                     continue
                 await session.run(
                     cites_cypher,
                     answer_id=answer_id,
-                    source_id=str(source_id),
+                    source_id=str(cite_source_id),
                     source_kind=str(cite.get("source_kind", "document")),
                     thread_id=thread,
                     owner_user_id=owner_user_id or "",
-                    evidence_id=str(
-                        cite.get("evidence_id") or f"ev_{str(source_id)}"
-                    ),
+                    evidence_id=str(cite.get("evidence_id") or f"ev_{str(cite_source_id)}"),
                 )
 
             if previous_query_id:
@@ -697,9 +695,9 @@ class Neo4jIndexer:
             document_record = await document_res.single()
 
             deleted = (
-                int((cooccur_record or {}).get("cnt") or 0)
-                + int((mention_record or {}).get("cnt") or 0)
-                + int((document_record or {}).get("cnt") or 0)
+                int((cooccur_record["cnt"] if cooccur_record else 0) or 0)
+                + int((mention_record["cnt"] if mention_record else 0) or 0)
+                + int((document_record["cnt"] if document_record else 0) or 0)
             )
 
             for entity_id in entity_ids:

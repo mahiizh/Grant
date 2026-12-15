@@ -205,6 +205,7 @@ async def test_thread_global_handler_sanitizes_dependency_exception(
     try:
         response = await client.get("/api/v1/threads")
     finally:
+
         async def working_session() -> AsyncGenerator[AsyncSession, None]:
             async with async_sessionmaker(
                 bind=create_async_engine("sqlite+aiosqlite:///:memory:")

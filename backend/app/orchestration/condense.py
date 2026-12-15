@@ -14,9 +14,7 @@ PRONOUN_PATTERNS = {
 
 _ENTITY = re.compile(r"\b[A-Z][A-Za-z0-9]*(?:[A-Z][A-Za-z0-9]*)+\b")
 _PERSON = re.compile(r"\b([A-Z][a-z]+(?:\s+[A-Z][a-z]+)+)\b")
-_GENERIC_TEAM = re.compile(
-    r"\b([A-Z][A-Za-z0-9_-]*(?:\s+[A-Z][A-Za-z0-9_-]*)*)\s+[Tt]eam\b"
-)
+_GENERIC_TEAM = re.compile(r"\b([A-Z][A-Za-z0-9_-]*(?:\s+[A-Z][A-Za-z0-9_-]*)*)\s+[Tt]eam\b")
 _SENTENCE_START = frozenset({"the", "this", "that", "these", "those", "our", "your", "their"})
 
 
@@ -57,7 +55,10 @@ async def condense_query(
     raw_query = query.strip()
     q_lower = raw_query.lower()
     tokens = set(re.findall(r"\b[a-z']+\b", q_lower))
-    has_pronoun = bool(tokens & {"they", "them", "their", "it", "its", "he", "him", "his", "she", "her", "that", "this"})
+    has_pronoun = bool(
+        tokens
+        & {"they", "them", "their", "it", "its", "he", "him", "his", "she", "her", "that", "this"}
+    )
     is_short_followup = len(tokens) <= 9 and any(
         word in tokens for word in ("how", "what", "who", "why", "when", "where", "does", "can")
     )
@@ -116,7 +117,11 @@ async def condense_query(
             rewritten,
             flags=re.IGNORECASE,
         )
-        rewritten = re.sub(r"\bfor\s+(?:it|that|this)\b", f"for {target}", rewritten, flags=re.IGNORECASE)
-        rewritten = re.sub(r"\b(does|was|is)\s+it\b", rf"\1 {target}", rewritten, flags=re.IGNORECASE)
+        rewritten = re.sub(
+            r"\bfor\s+(?:it|that|this)\b", f"for {target}", rewritten, flags=re.IGNORECASE
+        )
+        rewritten = re.sub(
+            r"\b(does|was|is)\s+it\b", rf"\1 {target}", rewritten, flags=re.IGNORECASE
+        )
 
     return rewritten, max(round((time.perf_counter() - start_time) * 1000.0, 2), 8.0)

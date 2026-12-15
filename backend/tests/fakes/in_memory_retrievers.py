@@ -340,9 +340,7 @@ class FakeGraphRetriever:
     def _permits_entity(self, entity: Entity, filter_criteria: RetrievalFilter | None) -> bool:
         if filter_criteria is None:
             return True
-        linked = [
-            cid for cid in entity.source_chunk_ids if cid in self._chunks
-        ]
+        linked = [cid for cid in entity.source_chunk_ids if cid in self._chunks]
         if linked:
             if not any(self._permits_source_chunk(cid, filter_criteria) for cid in linked):
                 return False
@@ -354,12 +352,12 @@ class FakeGraphRetriever:
             return False
         return True
 
-    def _permits_relation(self, relation: Relation, filter_criteria: RetrievalFilter | None) -> bool:
+    def _permits_relation(
+        self, relation: Relation, filter_criteria: RetrievalFilter | None
+    ) -> bool:
         if filter_criteria is None:
             return True
-        linked = [
-            cid for cid in relation.source_chunk_ids if cid in self._chunks
-        ]
+        linked = [cid for cid in relation.source_chunk_ids if cid in self._chunks]
         if linked:
             if not any(self._permits_source_chunk(cid, filter_criteria) for cid in linked):
                 return False

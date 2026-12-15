@@ -7,11 +7,11 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import selectinload
 
 from app.api.schemas.documents import (
+    DocumentACLResponse,
     DocumentDeleteResponse,
     DocumentImpactResponse,
     DocumentRecord,
     DocumentsResponse,
-    DocumentACLResponse,
     DocumentStatusResponse,
     DocumentUploadResponse,
     StoreDeleteResult,
@@ -161,11 +161,7 @@ async def update_document_acl(
             if "shared_scope" in req.model_fields_set
             else getattr(doc, "shared_scope", None)
         )
-        if (
-            owner_user_id
-            and owner_user_id != current_user.user_id
-            and not current_user.is_admin
-        ):
+        if owner_user_id and owner_user_id != current_user.user_id and not current_user.is_admin:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Only an admin can assign a document to another owner.",
@@ -223,21 +219,15 @@ async def get_document_status(
             )
         )
         if current_user.user_id is not None:
-            job_stmt = job_stmt.where(
-                IngestionJobRecord.owner_user_id == current_user.user_id
-            )
+            job_stmt = job_stmt.where(IngestionJobRecord.owner_user_id == current_user.user_id)
         job = (
-            await session.execute(
-                job_stmt.order_by(IngestionJobRecord.created_at.desc()).limit(1)
-            )
+            await session.execute(job_stmt.order_by(IngestionJobRecord.created_at.desc()).limit(1))
         ).scalar_one_or_none()
 
         if job is not None:
             ingest_ms = None
             if job.completed_at is not None and job.created_at is not None:
-                ingest_ms = round(
-                    (job.completed_at - job.created_at).total_seconds() * 1000.0, 2
-                )
+                ingest_ms = round((job.completed_at - job.created_at).total_seconds() * 1000.0, 2)
             return DocumentStatusResponse(
                 id=job.document_id,
                 job_id=job.job_id,

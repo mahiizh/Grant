@@ -33,9 +33,7 @@ def test_qdrant_filter_pushes_owner_and_public_alternatives() -> None:
 
     shared_filter = _bob_filter(acl_scope=ACLScope.shared("shared-operations"))
     shared_nested = [
-        c
-        for c in shared_filter.to_qdrant_filter().must or []
-        if isinstance(c, models.Filter)
+        c for c in shared_filter.to_qdrant_filter().must or [] if isinstance(c, models.Filter)
     ]
     shared_keys = {getattr(c, "key", None) for c in shared_nested[0].should or []}
     assert "acl_scope.shared_scope" in shared_keys

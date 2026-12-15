@@ -23,13 +23,12 @@ logger = logging.getLogger(__name__)
 
 
 def _print_counts(label: str, counts: dict[str, int]) -> None:
-    print(
-        f"{label}: "
-        + ", ".join(f"{name}={value}" for name, value in sorted(counts.items()))
-    )
+    print(f"{label}: " + ", ".join(f"{name}={value}" for name, value in sorted(counts.items())))
 
 
-async def _fetch_postgres(*, read_only: bool = False) -> tuple[
+async def _fetch_postgres(
+    *, read_only: bool = False
+) -> tuple[
     dict[str, dict[str, Any]],
     dict[str, set[str]],
     set[str],
@@ -45,9 +44,7 @@ async def _fetch_postgres(*, read_only: bool = False) -> tuple[
             .scalars()
             .all()
         )
-        entity_ids = set(
-            (await session.execute(select(EntityRecord.entity_id))).scalars().all()
-        )
+        entity_ids = set((await session.execute(select(EntityRecord.entity_id))).scalars().all())
         mentions = list((await session.execute(select(EntityMentionRecord))).scalars().all())
 
     documents: dict[str, dict[str, Any]] = {}
@@ -233,9 +230,7 @@ async def run_reconciliation(repair: bool = False, dry_run: bool = False) -> int
         ghost_qdrant_doc_ids = set(qdrant_by_doc) - set(documents)
         ghost_neo4j_doc_ids = neo4j_document_ids - set(documents)
         indexed_chunk_ids = {
-            chunk_id
-            for doc_chunks in qdrant_by_doc.values()
-            for chunk_id in doc_chunks
+            chunk_id for doc_chunks in qdrant_by_doc.values() for chunk_id in doc_chunks
         }
         qdrant_chunk_ids_without_doc = qdrant_chunk_ids - indexed_chunk_ids
         missing_neo4j_entities = pg_entity_ids - neo4j_entity_ids
@@ -370,9 +365,7 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    exit_code = asyncio.run(
-        run_reconciliation(repair=args.repair, dry_run=args.dry_run)
-    )
+    exit_code = asyncio.run(run_reconciliation(repair=args.repair, dry_run=args.dry_run))
     raise SystemExit(exit_code)
 
 

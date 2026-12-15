@@ -123,7 +123,9 @@ async def _reset_qdrant() -> None:
         await client.create_collection(
             collection_name=settings.QDRANT_COLLECTION,
             vectors_config={
-                "dense": models.VectorParams(size=settings.EMBEDDING_DIM, distance=models.Distance.COSINE)
+                "dense": models.VectorParams(
+                    size=settings.EMBEDDING_DIM, distance=models.Distance.COSINE
+                )
             },
             sparse_vectors_config={"sparse": models.SparseVectorParams()},
         )
@@ -215,7 +217,11 @@ def _load_queries(path: str | None) -> list[str]:
             return [str(q).strip() for q in payload if str(q).strip()]
         raise ValueError("JSON queries file must contain a list of strings")
     # text file: one query per line
-    return [line.strip() for line in p.read_text(encoding="utf-8").splitlines() if line.strip() and not line.strip().startswith("#")]
+    return [
+        line.strip()
+        for line in p.read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.strip().startswith("#")
+    ]
 
 
 async def _run_ask_samples(
@@ -262,7 +268,9 @@ async def _run_ask_samples(
                         "source_kind": state.get("source_kind"),
                         "is_abstention": bool(state.get("is_abstention")),
                         "citations_valid": bool(state.get("citations_valid")),
-                        "retrieval_latency_ms": float(state.get("retrieval_latency_ms", 0.0) or 0.0),
+                        "retrieval_latency_ms": float(
+                            state.get("retrieval_latency_ms", 0.0) or 0.0
+                        ),
                         "evidence_count": len(state.get("evidence") or []),
                         "stage_timings_ms": dict(state.get("stage_timings_ms") or {}),
                         "iteration": (idx - warmup) // max(1, len(queries)) + 1,
@@ -332,7 +340,6 @@ async def _cache_invalidation_sample(
         )
 
 
-
 class StubModelGateway:
     """Deterministic fixed-latency stub LLM for harness measurements only.
 
@@ -367,11 +374,13 @@ class StubModelGateway:
                     seen.add(i)
                     out.append(i)
             return out[:3]
-        urls = re.findall(r'\[(https?://[^\]\s]+)\]', prompt)
-        seen = set(); out=[]
+        urls = re.findall(r"\[(https?://[^\]\s]+)\]", prompt)
+        seen = set()
+        out = []
         for u in urls:
             if u not in seen:
-                seen.add(u); out.append(u)
+                seen.add(u)
+                out.append(u)
         return out[:2]
 
     def _make_content(self, prompt: str) -> str:
@@ -381,24 +390,57 @@ class StubModelGateway:
             return f"Stub deterministic answer based on provided evidence. {cite_str}"
         return "I do not have sufficient information in the provided documentation to answer this question."
 
-    async def complete(self, prompt: str, system_prompt: str | None = None, model: str | None = None, max_tokens: int = 800, temperature: float = 0.1, mock_response: str | None = None) -> Any:
+    async def complete(
+        self,
+        prompt: str,
+        system_prompt: str | None = None,
+        model: str | None = None,
+        max_tokens: int = 800,
+        temperature: float = 0.1,
+        mock_response: str | None = None,
+    ) -> Any:
         from app.llm.gateway import ModelResponse, ModelUsage
+
         await asyncio.sleep(self.latency_ms / 1000.0)
         content = mock_response if mock_response is not None else self._make_content(prompt)
-        usage = ModelUsage(prompt_tokens=max(1, len(prompt.split())), completion_tokens=max(1, len(content.split())), total_tokens=max(2, len(prompt.split())+len(content.split())), cost_usd=0.0)
+        usage = ModelUsage(
+            prompt_tokens=max(1, len(prompt.split())),
+            completion_tokens=max(1, len(content.split())),
+            total_tokens=max(2, len(prompt.split()) + len(content.split())),
+            cost_usd=0.0,
+        )
         self._total_calls += 1
         return ModelResponse(content=content, model=model or self.model, usage=usage, cached=False)
 
-    async def stream_complete(self, prompt: str, system_prompt: str | None = None, model: str | None = None, max_tokens: int = 800, temperature: float = 0.1, mock_response: str | None = None, on_token: Any = None) -> Any:
-        resp = await self.complete(prompt=prompt, system_prompt=system_prompt, model=model, max_tokens=max_tokens, temperature=temperature, mock_response=mock_response)
+    async def stream_complete(
+        self,
+        prompt: str,
+        system_prompt: str | None = None,
+        model: str | None = None,
+        max_tokens: int = 800,
+        temperature: float = 0.1,
+        mock_response: str | None = None,
+        on_token: Any = None,
+    ) -> Any:
+        resp = await self.complete(
+            prompt=prompt,
+            system_prompt=system_prompt,
+            model=model,
+            max_tokens=max_tokens,
+            temperature=temperature,
+            mock_response=mock_response,
+        )
         if on_token is not None:
             for tok in resp.content.split():
                 on_token(tok + " ")
         return resp
 
+
 def _git_sha() -> str | None:
     try:
-        out = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=str(BACKEND_DIR.parent), text=True)
+        out = subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], cwd=str(BACKEND_DIR.parent), text=True
+        )
         return out.strip()[:12]
     except Exception:
         return None
@@ -494,8 +536,12 @@ async def _run(args: argparse.Namespace) -> int:
             "is_admin": is_admin,
             "exact_cache_cleared": bool(args.clear_exact_cache and orchestrator.cache_enabled),
             "llm_mode": getattr(args, "llm_mode", "real"),
-            "stub_latency_ms": float(getattr(args, "stub_latency_ms", 25.0)) if getattr(args, "llm_mode", "real") == "stub" else None,
-            "stub_label": "STUB LLM: no end-to-end LLM latency/cost/token claims" if getattr(args, "llm_mode", "real") == "stub" else None,
+            "stub_latency_ms": float(getattr(args, "stub_latency_ms", 25.0))
+            if getattr(args, "llm_mode", "real") == "stub"
+            else None,
+            "stub_label": "STUB LLM: no end-to-end LLM latency/cost/token claims"
+            if getattr(args, "llm_mode", "real") == "stub"
+            else None,
         },
     )
     if getattr(args, "llm_mode", "real") == "stub":
@@ -533,10 +579,14 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Run isolated Grant performance baseline.")
     parser.add_argument("--corpus-dir", default=_BOOTSTRAP.EVAL_CORPUS_DIR)
     parser.add_argument("--acl-manifest", default=None)
-    parser.add_argument("--queries-file", default=None, help="JSON list or text file with one query per line.")
+    parser.add_argument(
+        "--queries-file", default=None, help="JSON list or text file with one query per line."
+    )
     parser.add_argument("--iterations", type=int, default=1)
     parser.add_argument("--warmup", type=int, default=0)
-    parser.add_argument("--retrieval-only", action="store_true", help="Skip generation; measure retrieval path.")
+    parser.add_argument(
+        "--retrieval-only", action="store_true", help="Skip generation; measure retrieval path."
+    )
     parser.add_argument("--answer-policy", choices=["grounded_only"], default="grounded_only")
     parser.add_argument("--no-cache", action="store_true")
     parser.add_argument(
@@ -555,13 +605,27 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="Run Ask samples without admin bypass (default: admin).",
     )
-    parser.add_argument("--skip-prepare", action="store_true", help="Reuse existing isolated stores; do not recreate/ingest.")
+    parser.add_argument(
+        "--skip-prepare",
+        action="store_true",
+        help="Reuse existing isolated stores; do not recreate/ingest.",
+    )
     parser.add_argument("--skip-ask", action="store_true")
     parser.add_argument("--include-cache-invalidation", action="store_true")
     parser.add_argument("--json-report", default=None)
     parser.add_argument("--md-report", default=None)
-    parser.add_argument("--llm-mode", choices=["real", "stub"], default="real", help="real=provider LLM, stub=deterministic fixed-latency harness gateway")
-    parser.add_argument("--stub-latency-ms", type=float, default=25.0, help="Fixed stub LLM latency in ms (harness only)")
+    parser.add_argument(
+        "--llm-mode",
+        choices=["real", "stub"],
+        default="real",
+        help="real=provider LLM, stub=deterministic fixed-latency harness gateway",
+    )
+    parser.add_argument(
+        "--stub-latency-ms",
+        type=float,
+        default=25.0,
+        help="Fixed stub LLM latency in ms (harness only)",
+    )
     return parser.parse_args(argv)
 
 

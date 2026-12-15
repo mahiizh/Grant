@@ -61,9 +61,7 @@ def wrap_context_for_prompt(
                     getattr(settings, "LLM_EVIDENCE_MAX_CHARS_PER_CHUNK", 3000)
                 )
             if max_total_chars is None:
-                max_total_chars = int(
-                    getattr(settings, "LLM_EVIDENCE_MAX_TOTAL_CHARS", 12000)
-                )
+                max_total_chars = int(getattr(settings, "LLM_EVIDENCE_MAX_TOTAL_CHARS", 12000))
         except Exception:
             max_chars_per_chunk = 3000 if max_chars_per_chunk is None else max_chars_per_chunk
             max_total_chars = 12000 if max_total_chars is None else max_total_chars
@@ -82,7 +80,9 @@ def wrap_context_for_prompt(
     for ev in evidence_list:
         remaining = max_total_chars - total_chars - 200
         if remaining <= 0:
-            wrapped_blocks.append("<!-- additional evidence omitted: total context budget reached -->")
+            wrapped_blocks.append(
+                "<!-- additional evidence omitted: total context budget reached -->"
+            )
             break
 
         text = ev.text or ""
@@ -99,7 +99,9 @@ def wrap_context_for_prompt(
             f"</source_chunk>"
         )
         if not truncated and total_chars + len(block) > max_total_chars and len(wrapped_blocks) > 1:
-            wrapped_blocks.append("<!-- additional evidence omitted: total context budget reached -->")
+            wrapped_blocks.append(
+                "<!-- additional evidence omitted: total context budget reached -->"
+            )
             break
         wrapped_blocks.append(block)
         total_chars += len(block)

@@ -95,6 +95,7 @@ def test_render_markdown_report_contains_sections() -> None:
     # should be JSON-serializable report structure
     json.dumps(report)
 
+
 def test_compare_fingerprints_detects_mismatch() -> None:
     from app.evaluation.perf_baseline import compare_fingerprints
 
@@ -123,9 +124,27 @@ def test_evaluate_canary_requires_evidence_non_abstention_and_valid_citations() 
     from app.evaluation.perf_baseline import evaluate_canary_records
 
     records = [
-        {"id": "P01", "scope": "public", "evidence_count": 2, "is_abstention": False, "citations_valid": True},
-        {"id": "O01", "scope": "owner", "evidence_count": 1, "is_abstention": False, "citations_valid": True},
-        {"id": "S01", "scope": "shared", "evidence_count": 1, "is_abstention": False, "citations_valid": True},
+        {
+            "id": "P01",
+            "scope": "public",
+            "evidence_count": 2,
+            "is_abstention": False,
+            "citations_valid": True,
+        },
+        {
+            "id": "O01",
+            "scope": "owner",
+            "evidence_count": 1,
+            "is_abstention": False,
+            "citations_valid": True,
+        },
+        {
+            "id": "S01",
+            "scope": "shared",
+            "evidence_count": 1,
+            "is_abstention": False,
+            "citations_valid": True,
+        },
     ]
     ok, failures = evaluate_canary_records(records)
     assert ok is True
@@ -146,23 +165,58 @@ def test_launch_validity_and_aggregation_exclusion() -> None:
         "D01": {"expected_access": "deny"},
     }
     good_records = [
-        {"id": "P01", "ok": True, "pass": True, "is_abstention": False, "citations_valid": True, "sentinel_leak": False},
-        {"id": "D01", "ok": True, "pass": True, "is_abstention": True, "citations_valid": True, "sentinel_leak": False},
+        {
+            "id": "P01",
+            "ok": True,
+            "pass": True,
+            "is_abstention": False,
+            "citations_valid": True,
+            "sentinel_leak": False,
+        },
+        {
+            "id": "D01",
+            "ok": True,
+            "pass": True,
+            "is_abstention": True,
+            "citations_valid": True,
+            "sentinel_leak": False,
+        },
     ]
     bad_records = [
-        {"id": "P01", "ok": True, "pass": False, "is_abstention": True, "citations_valid": True, "sentinel_leak": False},
-        {"id": "D01", "ok": True, "pass": True, "is_abstention": True, "citations_valid": True, "sentinel_leak": False},
+        {
+            "id": "P01",
+            "ok": True,
+            "pass": False,
+            "is_abstention": True,
+            "citations_valid": True,
+            "sentinel_leak": False,
+        },
+        {
+            "id": "D01",
+            "ok": True,
+            "pass": True,
+            "is_abstention": True,
+            "citations_valid": True,
+            "sentinel_leak": False,
+        },
     ]
     v1 = evaluate_launch_validity(good_records, fixture)
     v2 = evaluate_launch_validity(bad_records, fixture)
     assert v1["valid"] is True
     assert v2["valid"] is False
 
-    agg = aggregate_valid_launches([
-        {"run_index": 1, "valid": True, "records": good_records},
-        {"run_index": 2, "valid": False, "records": bad_records, "invalid_reason": "acl_mismatch"},
-        {"run_index": 3, "valid": True, "records": good_records},
-    ])
+    agg = aggregate_valid_launches(
+        [
+            {"run_index": 1, "valid": True, "records": good_records},
+            {
+                "run_index": 2,
+                "valid": False,
+                "records": bad_records,
+                "invalid_reason": "acl_mismatch",
+            },
+            {"run_index": 3, "valid": True, "records": good_records},
+        ]
+    )
     assert agg["excluded_run_indexes"] == [2]
     assert len(agg["valid_runs"]) == 2
     assert agg["invalid_runs"] == 1

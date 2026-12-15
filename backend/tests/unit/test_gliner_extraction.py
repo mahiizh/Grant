@@ -36,8 +36,7 @@ def _extractor(predictions: list[tuple[str, str]]) -> GLiNEREntityExtractor:
 def _texts(predictions: list[tuple[str, str]], window: str | None = None) -> list[str]:
     extractor = _extractor(predictions)
     return [
-        mention.text
-        for mention in extractor.extract_mentions(window or "", windows=[window or ""])
+        mention.text for mention in extractor.extract_mentions(window or "", windows=[window or ""])
     ]
 
 
@@ -91,10 +90,7 @@ def test_person_and_organization_candidates_require_capitalized_proper_noun() ->
 
 def test_drops_non_english_and_mojibake_heading_lines_only() -> None:
     window = (
-        "# Sécurité de l'information\n\n"
-        "Exigences\n\n"
-        "ISO/IEC 27001:2013 covers controls.\n\n"
-        "ΓÇö\n"
+        "# Sécurité de l'information\n\nExigences\n\nISO/IEC 27001:2013 covers controls.\n\nΓÇö\n"
     )
     predictions = [
         ("Exigences", "Concept"),

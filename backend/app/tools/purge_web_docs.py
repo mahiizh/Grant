@@ -49,10 +49,16 @@ async def purge_web_documents(*, apply: bool = False) -> PurgeSummary:
 
     async with get_session() as session:
         doc_rows = (
-            await session.execute(
-                select(DocumentRecord.doc_id).where(_web_document_clause()).order_by(DocumentRecord.doc_id)
+            (
+                await session.execute(
+                    select(DocumentRecord.doc_id)
+                    .where(_web_document_clause())
+                    .order_by(DocumentRecord.doc_id)
+                )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         doc_ids = [str(doc_id) for doc_id in doc_rows]
 
         chunk_count = 0
@@ -61,7 +67,9 @@ async def purge_web_documents(*, apply: bool = False) -> PurgeSummary:
             chunk_count = int(
                 (
                     await session.execute(
-                        select(func.count()).select_from(ChunkRecord).where(ChunkRecord.doc_id.in_(doc_ids))
+                        select(func.count())
+                        .select_from(ChunkRecord)
+                        .where(ChunkRecord.doc_id.in_(doc_ids))
                     )
                 ).scalar_one()
                 or 0

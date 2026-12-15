@@ -18,7 +18,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any, NamedTuple, TypeVar
 
-import onnxruntime as ort
+import onnxruntime as ort  # type: ignore[import-untyped]  # onnxruntime ships no type stubs
 import torch
 from fastembed import SparseEmbedding, SparseTextEmbedding, TextEmbedding
 from huggingface_hub import snapshot_download
@@ -123,9 +123,7 @@ class Models:
 
         self.dense = TextEmbedding(model_name=self.dense_model_name)
         self.sparse = SparseTextEmbedding(model_name=self.sparse_model_name)
-        self.reranker = OnnxCrossEncoder(
-            self.rerank_model_name, settings.RERANK_MAX_LENGTH
-        )
+        self.reranker = OnnxCrossEncoder(self.rerank_model_name, settings.RERANK_MAX_LENGTH)
 
         self.warmup()
 
@@ -201,9 +199,7 @@ async def startup_models() -> None:
         logger.info("Test environment detected; skipping local model warmup.")
         return
 
-    models = await off_loop(
-        _build_models, timeout=settings.MODEL_STARTUP_TIMEOUT_SECONDS
-    )
+    models = await off_loop(_build_models, timeout=settings.MODEL_STARTUP_TIMEOUT_SECONDS)
     set_models(models)
     logger.info(
         "Local models warmed once: dense=%s sparse=%s reranker=%s",

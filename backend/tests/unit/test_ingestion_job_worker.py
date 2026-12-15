@@ -36,9 +36,7 @@ class JobDB:
         )
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
-        self.factory = async_sessionmaker(
-            bind=engine, expire_on_commit=False, class_=AsyncSession
-        )
+        self.factory = async_sessionmaker(bind=engine, expire_on_commit=False, class_=AsyncSession)
 
         @asynccontextmanager
         async def fake_get_session(*_args: Any, **_kwargs: Any):
@@ -193,9 +191,7 @@ async def test_worker_claims_and_completes_job(
 NOW = datetime(2026, 11, 29, 12, tzinfo=UTC)
 
 
-async def _add_job(
-    db: async_sessionmaker[AsyncSession], job_id: str, **fields: Any
-) -> None:
+async def _add_job(db: async_sessionmaker[AsyncSession], job_id: str, **fields: Any) -> None:
     defaults: dict[str, Any] = {
         "document_id": f"doc_{job_id}",
         "owner_user_id": "usr_alice_01",
@@ -246,9 +242,7 @@ async def test_stale_lease_is_reclaimable_and_counts_as_retry(job_db: JobDB) -> 
         is None
     )
 
-    reclaimed = await worker_module.claim_next_job(
-        worker_id="ing-b", now=NOW, lease_seconds=60
-    )
+    reclaimed = await worker_module.claim_next_job(worker_id="ing-b", now=NOW, lease_seconds=60)
     assert reclaimed is not None and reclaimed.job_id == "job-stale-a"
     assert reclaimed.locked_by == "ing-b"
     assert reclaimed.locked_at == NOW
@@ -260,18 +254,14 @@ async def test_failed_job_waits_for_backoff_before_reclaim(job_db: JobDB) -> Non
     db = await job_db.setup()
     await _add_job(db, "job-backoff-a", available_at=NOW - timedelta(seconds=1))
 
-    failed = await worker_module.mark_job_failed(
-        "job-backoff-a", "Qdrant timeout", now=NOW
-    )
+    failed = await worker_module.mark_job_failed("job-backoff-a", "Qdrant timeout", now=NOW)
     assert failed is not None
     assert failed.status == "queued"
     assert failed.retry_count == 1
     assert failed.available_at == NOW + timedelta(seconds=1)
 
     assert await worker_module.claim_next_job(worker_id="ing-a", now=NOW) is None
-    due = await worker_module.claim_next_job(
-        worker_id="ing-a", now=NOW + timedelta(seconds=2)
-    )
+    due = await worker_module.claim_next_job(worker_id="ing-a", now=NOW + timedelta(seconds=2))
     assert due is not None and due.job_id == "job-backoff-a"
 
 
@@ -285,17 +275,13 @@ async def test_exhausted_job_is_failed_and_can_be_requeued(job_db: JobDB) -> Non
         available_at=NOW - timedelta(seconds=1),
     )
 
-    failed = await worker_module.mark_job_failed(
-        "job-dlq-a", "bad upload", now=NOW
-    )
+    failed = await worker_module.mark_job_failed("job-dlq-a", "bad upload", now=NOW)
     assert failed is not None and failed.status == "failed"
     assert failed.retry_count == 1
     assert failed.completed_at == NOW
     assert await worker_module.claim_next_job(now=NOW + timedelta(hours=1)) is None
 
-    requeued = await worker_module.requeue_failed_job(
-        "job-dlq-a", now=NOW + timedelta(minutes=5)
-    )
+    requeued = await worker_module.requeue_failed_job("job-dlq-a", now=NOW + timedelta(minutes=5))
     assert requeued is not None
     assert requeued.status == "queued"
     assert requeued.retry_count == 0
@@ -304,13 +290,9 @@ async def test_exhausted_job_is_failed_and_can_be_requeued(job_db: JobDB) -> Non
     assert requeued.available_at == NOW + timedelta(minutes=5)
     assert requeued.locked_by is None
 
-    claimed = await worker_module.claim_next_job(
-        worker_id="ing-a", now=NOW + timedelta(minutes=5)
-    )
+    claimed = await worker_module.claim_next_job(worker_id="ing-a", now=NOW + timedelta(minutes=5))
     assert claimed is not None and claimed.job_id == "job-dlq-a"
-    assert (
-        await worker_module.requeue_failed_job("job-dlq-a") is None
-    )
+    assert await worker_module.requeue_failed_job("job-dlq-a") is None
 
 
 @pytest.mark.anyio

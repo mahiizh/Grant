@@ -96,10 +96,7 @@ class ACLScope(BaseModel):
             return "deny"
         if not self.owner_user_ids and not self.shared_scopes:
             return "public"
-        return (
-            f"o:{','.join(sorted(self.owner_user_ids))}"
-            f"|s:{','.join(sorted(self.shared_scopes))}"
-        )
+        return f"o:{','.join(sorted(self.owner_user_ids))}|s:{','.join(sorted(self.shared_scopes))}"
 
     def permits(
         self,

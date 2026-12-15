@@ -15,7 +15,7 @@ from app.core.acl import ACLScope
 from app.db.models import AnswerRecord, QueryRecord
 from app.db.outbox import OutboxEventType, OutboxService
 from app.db.postgres import get_session
-from app.domain import Evidence, Provenance
+from app.domain import Evidence
 from app.ingestion.extraction import EntityRelationExtractor
 
 logger = logging.getLogger(__name__)
@@ -64,9 +64,7 @@ def _evidence_to_dict(ev: Evidence) -> dict[str, Any]:
         "retrieval_method": ev.retrieval_method,
         "path": ev.path,
         "source_uri": ev.provenance.source_uri,
-        "acl_scope": (
-            ev.acl_scope.model_dump(mode="json") if ev.acl_scope is not None else None
-        ),
+        "acl_scope": (ev.acl_scope.model_dump(mode="json") if ev.acl_scope is not None else None),
     }
 
 
@@ -203,9 +201,7 @@ class QueryHistoryService:
                 "evidence_id": ev.evidence_id or f"ev_{ev.chunk_id}",
                 "source_id": ev.doc_id,
                 "source_kind": "web" if ev.retrieval_method == "web" else "document",
-                "url": ev.provenance.source_uri
-                if ev.retrieval_method == "web"
-                else None,
+                "url": ev.provenance.source_uri if ev.retrieval_method == "web" else None,
             }
             for ev in evidence
         ]

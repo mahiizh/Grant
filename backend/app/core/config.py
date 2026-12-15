@@ -5,6 +5,42 @@ from pydantic import Field, computed_field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
+def _default_dev_users() -> dict[str, dict[str, Any]]:
+    return {
+        "alice": {
+            "user_id": "usr_alice_01",
+            "name": "Alice Chen",
+            "shared_scopes": ["shared-analytics"],
+        },
+        "bob": {
+            "user_id": "usr_bob_02",
+            "name": "Bob Kumar",
+            "shared_scopes": ["shared-operations"],
+        },
+        "elena": {
+            "user_id": "usr_elena_03",
+            "name": "Elena Rostova",
+            "shared_scopes": ["shared-finance"],
+        },
+        "dave": {
+            "user_id": "usr_dave_04",
+            "name": "Dave Miller",
+            "shared_scopes": ["shared-banking"],
+        },
+        "auditor": {
+            "user_id": "usr_auditor_05",
+            "name": "Executive Auditor",
+            "shared_scopes": ["shared-audit"],
+        },
+        "admin": {
+            "user_id": "usr_admin_00",
+            "name": "Platform Admin",
+            "shared_scopes": [],
+            "is_admin": True,
+        },
+    }
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=(".env", "../.env"),
@@ -214,41 +250,7 @@ class Settings(BaseSettings):
     LANGFUSE_HOST: str = "https://cloud.langfuse.com"
 
     # Dev Users mapping for X-Dev-User header authentication
-    DEV_USERS: dict[str, dict[str, Any]] = Field(
-        default_factory=lambda: {
-            "alice": {
-                "user_id": "usr_alice_01",
-                "name": "Alice Chen",
-                "shared_scopes": ["shared-analytics"],
-            },
-            "bob": {
-                "user_id": "usr_bob_02",
-                "name": "Bob Kumar",
-                "shared_scopes": ["shared-operations"],
-            },
-            "elena": {
-                "user_id": "usr_elena_03",
-                "name": "Elena Rostova",
-                "shared_scopes": ["shared-finance"],
-            },
-            "dave": {
-                "user_id": "usr_dave_04",
-                "name": "Dave Miller",
-                "shared_scopes": ["shared-banking"],
-            },
-            "auditor": {
-                "user_id": "usr_auditor_05",
-                "name": "Executive Auditor",
-                "shared_scopes": ["shared-audit"],
-            },
-            "admin": {
-                "user_id": "usr_admin_00",
-                "name": "Platform Admin",
-                "shared_scopes": [],
-                "is_admin": True,
-            },
-        }
-    )
+    DEV_USERS: dict[str, dict[str, Any]] = Field(default_factory=_default_dev_users)
 
 
 @lru_cache

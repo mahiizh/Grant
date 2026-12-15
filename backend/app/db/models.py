@@ -5,12 +5,12 @@ from sqlalchemy import (
     JSON,
     Boolean,
     CheckConstraint,
-    LargeBinary,
     DateTime,
     Float,
     ForeignKey,
     Index,
     Integer,
+    LargeBinary,
     String,
     Text,
     UniqueConstraint,
@@ -50,7 +50,9 @@ class DocumentRecord(Base):
     # Provenance
     source_tier: Mapped[int] = mapped_column(Integer, nullable=False)
     source_uri: Mapped[str] = mapped_column(Text, nullable=False)
-    source_kind: Mapped[str] = mapped_column(String(32), default="document", nullable=False, index=True)
+    source_kind: Mapped[str] = mapped_column(
+        String(32), default="document", nullable=False, index=True
+    )
     url: Mapped[str | None] = mapped_column(Text, nullable=True)
     fetched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     provenance_confidence: Mapped[float] = mapped_column(Float, default=1.0, nullable=False)
@@ -89,7 +91,9 @@ class ChunkRecord(Base):
     # Provenance
     source_tier: Mapped[int] = mapped_column(Integer, nullable=False)
     source_uri: Mapped[str] = mapped_column(Text, nullable=False)
-    source_kind: Mapped[str] = mapped_column(String(32), default="document", nullable=False, index=True)
+    source_kind: Mapped[str] = mapped_column(
+        String(32), default="document", nullable=False, index=True
+    )
     url: Mapped[str | None] = mapped_column(Text, nullable=True)
     fetched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     provenance_confidence: Mapped[float] = mapped_column(Float, default=1.0, nullable=False)
@@ -142,27 +146,19 @@ class IngestionJobRecord(Base):
     file_name: Mapped[str] = mapped_column(Text, nullable=False)
     content: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
     status: Mapped[str] = mapped_column(String(32), default="queued", nullable=False, index=True)
-    active_step: Mapped[str] = mapped_column(
-        String(64), default="queued", nullable=False
-    )
+    active_step: Mapped[str] = mapped_column(String(64), default="queued", nullable=False)
     step_index: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     retry_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     max_retries: Mapped[int] = mapped_column(Integer, default=3, nullable=False)
-    available_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    available_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     locked_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
     locked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     entity_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     relation_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
-    extraction_engine: Mapped[str] = mapped_column(
-        String(32), default="unknown", nullable=False
-    )
+    extraction_engine: Mapped[str] = mapped_column(String(32), default="unknown", nullable=False)
     extraction_model: Mapped[str] = mapped_column(String(256), default="", nullable=False)
-    extraction_status: Mapped[str] = mapped_column(
-        String(32), default="pending", nullable=False
-    )
+    extraction_status: Mapped[str] = mapped_column(String(32), default="pending", nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utc_now, nullable=False, index=True
     )
@@ -260,9 +256,7 @@ class QueryRecord(Base):
         "AnswerRecord", back_populates="query", cascade="all, delete-orphan"
     )
 
-    __table_args__ = (
-        Index("ix_queries_owner_hash", "owner_user_id", "query_hash"),
-    )
+    __table_args__ = (Index("ix_queries_owner_hash", "owner_user_id", "query_hash"),)
 
 
 class AnswerRecord(Base):
@@ -310,9 +304,7 @@ class EntityRecord(Base):
     owner_user_id: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True)
     aliases: Mapped[list[str]] = mapped_column(JSON, default=list)
     acl_scope: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
-    origin: Mapped[str] = mapped_column(
-        String(16), default="document", nullable=False, index=True
-    )
+    origin: Mapped[str] = mapped_column(String(16), default="document", nullable=False, index=True)
     verified: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     source_doc: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(
@@ -322,9 +314,7 @@ class EntityRecord(Base):
         DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False
     )
 
-    __table_args__ = (
-        Index("ix_entities_owner_type_group", "owner_user_id", "type_group"),
-    )
+    __table_args__ = (Index("ix_entities_owner_type_group", "owner_user_id", "type_group"),)
 
 
 class EntityMentionRecord(Base):
@@ -346,9 +336,7 @@ class EntityMentionRecord(Base):
     surface_form: Mapped[str] = mapped_column(Text, nullable=False)
     mention_count: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     entity_type: Mapped[str] = mapped_column(String(64), nullable=False, default="Concept")
-    origin: Mapped[str] = mapped_column(
-        String(16), default="document", nullable=False, index=True
-    )
+    origin: Mapped[str] = mapped_column(String(16), default="document", nullable=False, index=True)
     verified: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     source_doc: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(

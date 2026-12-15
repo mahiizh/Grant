@@ -87,8 +87,7 @@ def test_legal_suffix_id_changes_are_reported_separately_from_scope_splits() -> 
 def test_top_20_affected_entities_are_ranked_by_mention_count() -> None:
     public = ACLScope.public()
     entities = {
-        f"ent_{index:02d}": (f"Vendor {index} LLC", "Company", public)
-        for index in range(25)
+        f"ent_{index:02d}": (f"Vendor {index} LLC", "Company", public) for index in range(25)
     }
     sources = [
         (entity_id, f"doc_{entity_id}_{number}", public)

@@ -56,13 +56,9 @@ async def _neo4j_counts(indexer: Neo4jIndexer) -> dict[str, int]:
     nodes = await indexer.count_nodes()
     edges = await indexer.count_edges()
     async with indexer.driver.session(database=indexer.database) as session:
-        label_res = await session.run(
-            "MATCH (n) RETURN labels(n) AS labels, count(n) AS cnt"
-        )
+        label_res = await session.run("MATCH (n) RETURN labels(n) AS labels, count(n) AS cnt")
         label_rows = await label_res.data()
-        edge_res = await session.run(
-            "MATCH ()-[r]->() RETURN type(r) AS type, count(r) AS cnt"
-        )
+        edge_res = await session.run("MATCH ()-[r]->() RETURN type(r) AS type, count(r) AS cnt")
         edge_rows = await edge_res.data()
     labels = {label for row in label_rows for label in row["labels"]}
     edge_types = {str(row["type"]) for row in edge_rows}
@@ -75,8 +71,7 @@ async def _outbox_counts() -> dict[str, int]:
     async with get_session() as session:
         rows = (
             await session.execute(
-                select(OutboxEventRecord.status, func.count())
-                .group_by(OutboxEventRecord.status)
+                select(OutboxEventRecord.status, func.count()).group_by(OutboxEventRecord.status)
             )
         ).all()
     return {str(status): int(count) for status, count in rows}
@@ -86,9 +81,7 @@ async def _snapshot() -> dict[str, Any]:
     async with get_session() as session:
         docs = await session.scalar(select(func.count()).select_from(DocumentRecord))
         chunks = await session.scalar(select(func.count()).select_from(ChunkRecord))
-        mentions = await session.scalar(
-            select(func.count()).select_from(EntityMentionRecord)
-        )
+        mentions = await session.scalar(select(func.count()).select_from(EntityMentionRecord))
         entities = await session.scalar(select(func.count()).select_from(EntityRecord))
 
     qdrant = QdrantIndexer()
@@ -123,9 +116,7 @@ async def test_step4_slim_graph_and_zero_drift() -> None:
     owner = f"usr_step4_{suffix}"
     source_uri = f"step4://gateway/{suffix}.md"
     bob = f"usr_step4_bob_{suffix}"
-    owner_filter = RetrievalFilter(
-        acl_scope=ACLScope.owner(owner), owner_user_id=owner
-    )
+    owner_filter = RetrievalFilter(acl_scope=ACLScope.owner(owner), owner_user_id=owner)
     bob_filter = RetrievalFilter(acl_scope=ACLScope.owner(bob), owner_user_id=bob)
 
     neo4j = Neo4jIndexer()
@@ -186,9 +177,7 @@ async def test_step4_slim_graph_and_zero_drift() -> None:
         )
         assert path is not None, f"No graph path between {path_names}"
 
-        evidence = await graph.retrieve_path_evidence(
-            path, top_k=5, filter_criteria=owner_filter
-        )
+        evidence = await graph.retrieve_path_evidence(path, top_k=5, filter_criteria=owner_filter)
         async with get_session() as session:
             expected_chunk_ids = set(
                 (
@@ -201,7 +190,9 @@ async def test_step4_slim_graph_and_zero_drift() -> None:
                         )
                         .distinct()
                     )
-                ).scalars().all()
+                )
+                .scalars()
+                .all()
             )
         assert expected_chunk_ids
         assert {item.chunk_id for item in evidence} == expected_chunk_ids
@@ -226,9 +217,7 @@ async def test_step4_slim_graph_and_zero_drift() -> None:
             assert payload["owner_user_id"] == owner
 
         # The same graph path must be invisible to a different owner.
-        bob_evidence = await graph.retrieve_path_evidence(
-            path, top_k=5, filter_criteria=bob_filter
-        )
+        bob_evidence = await graph.retrieve_path_evidence(path, top_k=5, filter_criteria=bob_filter)
         assert bob_evidence == []
 
         snapshot_before_dry_run = await _snapshot()
@@ -272,7 +261,9 @@ async def test_step4_slim_graph_and_zero_drift() -> None:
                             EntityRecord.entity_id.in_(entity_names.values())
                         )
                     )
-                ).scalars().all()
+                )
+                .scalars()
+                .all()
             )
             # Query/Answer lineage now references entities independently of the
             # deleted document, so those entities are not orphaned.
@@ -286,7 +277,9 @@ async def test_step4_slim_graph_and_zero_drift() -> None:
                         )
                         .distinct()
                     )
-                ).scalars().all()
+                )
+                .scalars()
+                .all()
             )
         assert remaining_entities <= chat_entities
         assert not await neo4j.document_graph_exists(doc_id)

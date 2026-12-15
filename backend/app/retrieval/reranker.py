@@ -69,21 +69,15 @@ class CrossEncoderReranker:
             return []
 
         settings = get_settings()
-        resolved_max_length = (
-            settings.RERANK_MAX_LENGTH if max_length is None else int(max_length)
-        )
-        cache_enabled = bool(
-            getattr(settings, "RERANK_SCORE_CACHE_ENABLED", True)
-        )
+        resolved_max_length = settings.RERANK_MAX_LENGTH if max_length is None else int(max_length)
+        cache_enabled = bool(getattr(settings, "RERANK_SCORE_CACHE_ENABLED", True))
         cache_size = max(0, int(getattr(settings, "RERANK_SCORE_CACHE_SIZE", 0)))
 
         if not cache_enabled or cache_size == 0:
             scores = self.model.predict(pair_list, max_length=resolved_max_length)
             return [float(score) for score in scores]
 
-        keys = [
-            self._cache_key(query, text, resolved_max_length) for query, text in pair_list
-        ]
+        keys = [self._cache_key(query, text, resolved_max_length) for query, text in pair_list]
         scores_by_key: dict[ScoreCacheKey, float] = {}
         missing_pairs: list[tuple[str, str]] = []
         missing_keys: list[ScoreCacheKey] = []

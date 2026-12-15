@@ -75,9 +75,9 @@ def test_checked_in_golden_fixture_covers_viewers_and_leak_types() -> None:
 
     clusters = {q.cluster_id for q in rows}
     for finding in ("1", "2", "4", "10"):
-        assert any(
-            cluster.startswith(f"acl_leak_{finding}_") for cluster in clusters
-        ), f"missing zero-leak coverage for audit finding #{finding}"
+        assert any(cluster.startswith(f"acl_leak_{finding}_") for cluster in clusters), (
+            f"missing zero-leak coverage for audit finding #{finding}"
+        )
 
 
 def test_runner_uses_golden_row_caller_scope() -> None:

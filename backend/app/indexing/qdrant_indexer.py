@@ -239,9 +239,7 @@ class EntityVectorIndex:
     ) -> None:
         text = f"{name} [{entity_type}]"
         dense = await self.embedding_service.aembed_query_dense(text)
-        scope = acl_scope or (
-            ACLScope.owner(owner_user_id) if owner_user_id else ACLScope.public()
-        )
+        scope = acl_scope or (ACLScope.owner(owner_user_id) if owner_user_id else ACLScope.public())
         payload = {
             "entity_id": entity_id,
             "type_group": type_group,
@@ -275,9 +273,7 @@ class EntityVectorIndex:
         limit: int = 5,
         threshold: float = 0.0,
     ) -> list[dict[str, Any]]:
-        query_vec = await self.embedding_service.aembed_query_dense(
-            f"{name} [{entity_type}]"
-        )
+        query_vec = await self.embedding_service.aembed_query_dense(f"{name} [{entity_type}]")
         must: list[models.Condition] = [
             models.FieldCondition(key="type_group", match=models.MatchValue(value=type_group))
         ]
@@ -332,7 +328,11 @@ class EntityVectorIndex:
 
     async def delete_by_owner(self, owner_user_id: str) -> None:
         flt = models.Filter(
-            must=[models.FieldCondition(key="owner_user_id", match=models.MatchValue(value=owner_user_id))]
+            must=[
+                models.FieldCondition(
+                    key="owner_user_id", match=models.MatchValue(value=owner_user_id)
+                )
+            ]
         )
         await self.client.delete(
             collection_name=self.collection_name,

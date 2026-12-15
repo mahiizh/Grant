@@ -139,7 +139,9 @@ class IngestionPipeline:
                         cost_usd=float(meta.get("cost_usd", 0.0) or 0.0),
                     )
         except Exception:
-            logger.debug("Ingestion unchanged-check failed; proceeding with extraction", exc_info=True)
+            logger.debug(
+                "Ingestion unchanged-check failed; proceeding with extraction", exc_info=True
+            )
 
         all_entities: dict[str, Entity] = {}
         all_relations: list[Relation] = []
@@ -153,7 +155,9 @@ class IngestionPipeline:
 
                 resolver = IngestionEntityResolver(session=session)
             except Exception:
-                logger.exception("Failed to initialize IngestionEntityResolver; continuing without Qdrant resolution")
+                logger.exception(
+                    "Failed to initialize IngestionEntityResolver; continuing without Qdrant resolution"
+                )
                 resolver = None
 
         gliner_extractor = None
@@ -162,11 +166,11 @@ class IngestionPipeline:
         inference_timeout = get_settings().GLINER_INFERENCE_TIMEOUT_SECONDS
         if use_gliner:
             try:
-                gliner_extractor = await off_loop(
-                    get_gliner_extractor, timeout=inference_timeout
-                )
+                gliner_extractor = await off_loop(get_gliner_extractor, timeout=inference_timeout)
             except Exception:
-                logger.exception("Failed to initialize GLiNER extractor; heuristic fallback will be used")
+                logger.exception(
+                    "Failed to initialize GLiNER extractor; heuristic fallback will be used"
+                )
 
         for chunk in chunks:
             chunk_hash = hashlib.sha256(chunk.text.encode("utf-8")).hexdigest()
@@ -185,7 +189,10 @@ class IngestionPipeline:
                         )
                         gliner_used = True
                     except Exception:
-                        logger.exception("GLiNER extraction failed for chunk %s; using heuristic fallback", chunk.chunk_id)
+                        logger.exception(
+                            "GLiNER extraction failed for chunk %s; using heuristic fallback",
+                            chunk.chunk_id,
+                        )
                 if ext_result is None:
                     ext_result = EntityRelationExtractor.extract_from_chunk(chunk)
                     if use_gliner:
@@ -246,7 +253,9 @@ class IngestionPipeline:
                                     Entity(
                                         entity_id=tgt_id,
                                         name=str(vr.get("target_name") or tgt_id),
-                                        entity_type=str(vr.get("target_entity_type") or resolved.entity_type),
+                                        entity_type=str(
+                                            vr.get("target_entity_type") or resolved.entity_type
+                                        ),
                                         canonical_id=tgt_id,
                                         properties={
                                             "aliases": list(vr.get("target_aliases", []) or []),
@@ -273,7 +282,9 @@ class IngestionPipeline:
                                 )
                             )
                     except Exception:
-                        logger.exception("Entity resolution failed for %s; keeping original entity", ent.name)
+                        logger.exception(
+                            "Entity resolution failed for %s; keeping original entity", ent.name
+                        )
                         resolved_entities.append(ent)
                 ents = resolved_entities
 
@@ -288,7 +299,9 @@ class IngestionPipeline:
                     remapped_rels.append(
                         rel.model_copy(
                             update={
-                                "relation_id": generate_relation_id(src_id, rel.relation_type, tgt_id),
+                                "relation_id": generate_relation_id(
+                                    src_id, rel.relation_type, tgt_id
+                                ),
                                 "source_entity_id": src_id,
                                 "target_entity_id": tgt_id,
                             }
@@ -321,8 +334,8 @@ class IngestionPipeline:
                 if ent.entity_id not in all_entities:
                     all_entities[ent.entity_id] = ent
                 else:
-                    existing = all_entities[ent.entity_id]
-                    existing.source_chunk_ids.append(chunk.chunk_id)
+                    existing_ent = all_entities[ent.entity_id]
+                    existing_ent.source_chunk_ids.append(chunk.chunk_id)
             all_relations.extend(rels)
 
         ingested_at = datetime.now(UTC)
@@ -339,7 +352,11 @@ class IngestionPipeline:
         doc_meta["entity_count"] = len(all_entities)
         doc_meta["relation_count"] = len(all_relations)
         settings = get_settings()
-        doc_meta["extraction_engine"] = "gliner" if gliner_used and not fallback_used else ("mixed" if gliner_used and fallback_used else "heuristic")
+        doc_meta["extraction_engine"] = (
+            "gliner"
+            if gliner_used and not fallback_used
+            else ("mixed" if gliner_used and fallback_used else "heuristic")
+        )
         doc_meta["extraction_model"] = settings.GLINER_MODEL if gliner_used else ""
         doc_meta["extractor_version"] = _extractor_version(settings)
         doc_meta["extraction_status"] = "completed"

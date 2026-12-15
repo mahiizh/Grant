@@ -271,4 +271,3 @@ async def test_outbox_worker_dead_letters_legacy_web_write_back_events(
     assert all("WEB_WRITE_BACK" in (row.last_error or "") for row in dead_letters)
     # Subsequent batch must not reclaim dead-lettered rows
     assert await worker.process_batch(session=test_session, batch_size=10) == 0
-

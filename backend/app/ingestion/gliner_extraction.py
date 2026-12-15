@@ -1,8 +1,9 @@
-﻿"""GLiNER-based entity extraction (local, no LLM in ingestion).
+"""GLiNER-based entity extraction (local, no LLM in ingestion).
 
 Runs on <=384-token windows inside chunks. Co-occurrence edges are created at
 sentence/paragraph scope (not chunk) and filtered by count/PMI in the pipeline.
 """
+
 from __future__ import annotations
 
 import logging
@@ -93,8 +94,7 @@ def _has_proper_noun_shape(text: str) -> bool:
     if not tokens or not tokens[0][0].isupper():
         return False
     return all(
-        token[0].isupper() or token.lower() in _PROPER_NOUN_ALLOWED_LOWER
-        for token in tokens[1:]
+        token[0].isupper() or token.lower() in _PROPER_NOUN_ALLOWED_LOWER for token in tokens[1:]
     )
 
 
@@ -173,7 +173,7 @@ class GLiNEREntityExtractor:
 
     def _load_model(self) -> Any:
         if self._model is None:
-            from gliner import GLiNER  # lazy import
+            from gliner import GLiNER  # type: ignore[import-untyped]  # gliner ships no type stubs
 
             logger.info("Loading GLiNER model %s", self.model_name)
             self._model = GLiNER.from_pretrained(self.model_name)
@@ -220,7 +220,9 @@ class GLiNEREntityExtractor:
             else:
                 flush()
                 if self.overlap_tokens and windows:
-                    tail_toks = tokenizer.encode(windows[-1], add_special_tokens=False)[-self.overlap_tokens :]
+                    tail_toks = tokenizer.encode(windows[-1], add_special_tokens=False)[
+                        -self.overlap_tokens :
+                    ]
                     tail_text = tokenizer.decode(tail_toks).strip()
                     cur_toks = tail_toks + toks
                     cur_parts = [tail_text, para] if tail_text else [para]
@@ -230,7 +232,9 @@ class GLiNEREntityExtractor:
         flush()
         return [w for w in windows if w.strip()]
 
-    def extract_mentions(self, text: str, *, windows: list[str] | None = None) -> list[EntityMention]:
+    def extract_mentions(
+        self, text: str, *, windows: list[str] | None = None
+    ) -> list[EntityMention]:
         model = self._load_model()
         mentions: list[EntityMention] = []
         if windows is None:
@@ -352,8 +356,8 @@ class GLiNEREntityExtractor:
         for a, vals in neighbours.items():
             vals.sort(key=lambda x: (-x[0], -x[1], x[2].lower()))
             for _score, _count, b in vals[:top_k_pmi]:
-                pair = tuple(sorted((a, b)))
-                keep.add(pair)  # keep even if count<2 when PMI top-k
+                sorted_pair = sorted((a, b))
+                keep.add((sorted_pair[0], sorted_pair[1]))  # keep even if count<2 when PMI top-k
 
         edges: list[ExtractedRelation] = []
         for a, b in sorted(keep):

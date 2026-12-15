@@ -115,18 +115,14 @@ async def test_delete_document_purges_stale_citations_from_history(
 ) -> None:
     await _seed(session)
 
-    assert await DocumentRepository.delete_document(
-        session=session, doc_id="doc_stale"
-    )
+    assert await DocumentRepository.delete_document(session=session, doc_id="doc_stale")
     await session.flush()
 
     message = (await session.execute(select(MessageRecord))).scalar_one()
     answer = (await session.execute(select(AnswerRecord))).scalar_one()
 
     assert [c["doc_id"] for c in message.citations] == ["doc_current"]
-    assert [c["doc_id"] for c in message.generations[0]["citations"]] == [
-        "doc_current"
-    ]
+    assert [c["doc_id"] for c in message.generations[0]["citations"]] == ["doc_current"]
     assert [c["doc_id"] for c in answer.citations] == ["doc_current"]
     assert answer.evidence_ids == ["ev_chk_current"]
     assert message.subgraph_nodes == ["chk_current"]
@@ -160,9 +156,7 @@ async def test_acl_change_purges_stale_citations_from_history(
     message = (await session.execute(select(MessageRecord))).scalar_one()
     answer = (await session.execute(select(AnswerRecord))).scalar_one()
     assert [c["doc_id"] for c in message.citations] == ["doc_current"]
-    assert [c["doc_id"] for c in message.generations[0]["citations"]] == [
-        "doc_current"
-    ]
+    assert [c["doc_id"] for c in message.generations[0]["citations"]] == ["doc_current"]
     assert [c["doc_id"] for c in answer.citations] == ["doc_current"]
     assert answer.evidence_ids == ["ev_chk_current"]
     assert message.subgraph_nodes == ["chk_current"]

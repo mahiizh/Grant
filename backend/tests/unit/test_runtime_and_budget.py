@@ -86,9 +86,7 @@ class RecordingCrossEncoder:
     def __init__(self) -> None:
         self.calls: list[dict[str, Any]] = []
 
-    def predict(
-        self, pairs: list[tuple[str, str]], max_length: int | None = None
-    ) -> list[float]:
+    def predict(self, pairs: list[tuple[str, str]], max_length: int | None = None) -> list[float]:
         self.calls.append(
             {
                 "pairs": pairs,
@@ -124,9 +122,7 @@ async def test_rerank_uses_dedicated_pool_and_bounded_input(monkeypatch: Any) ->
     assert len(model.calls[0]["pairs"]) == 10
     assert model.calls[0]["max_length"] == 256
     assert model.calls[0]["thread"].startswith("rerank")
-    assert [item.chunk_id for item in result] == [
-        f"chunk_{index}" for index in range(9, 4, -1)
-    ]
+    assert [item.chunk_id for item in result] == [f"chunk_{index}" for index in range(9, 4, -1)]
 
 
 @pytest.mark.anyio
@@ -234,9 +230,7 @@ class MixedOriginEntityIndex:
 @pytest.mark.anyio
 async def test_conversation_only_entities_are_not_retrieval_seeds() -> None:
     """Conversation-origin vectors without document backing must not seed retrieval."""
-    retriever = GraphRetriever(
-        driver=SimpleNamespace(), entity_index=MixedOriginEntityIndex()
-    )
+    retriever = GraphRetriever(driver=SimpleNamespace(), entity_index=MixedOriginEntityIndex())
 
     seeds = await retriever.search_entity_seeds(
         "Alice Chen leads ZephyrLedger",

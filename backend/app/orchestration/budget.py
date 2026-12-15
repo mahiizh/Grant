@@ -19,9 +19,7 @@ async def run_with_ask_budget(operation: Awaitable[T], settings: Any | None = No
     """Bound the whole orchestration run, including retrieval, web, and LLM."""
     resolved = settings or get_settings()
     try:
-        return await asyncio.wait_for(
-            operation, timeout=resolved.ASK_TOTAL_BUDGET_SECONDS
-        )
+        return await asyncio.wait_for(operation, timeout=resolved.ASK_TOTAL_BUDGET_SECONDS)
     except TimeoutError as exc:
         raise AskBudgetExceededError(
             f"Ask request exceeded {resolved.ASK_TOTAL_BUDGET_SECONDS:g}s budget"

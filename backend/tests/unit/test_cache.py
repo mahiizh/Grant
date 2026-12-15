@@ -59,9 +59,7 @@ def test_exact_cache_key_generation() -> None:
     ).hexdigest()
 
     assert generate_exact_cache_key(query, public) == expected
-    assert generate_exact_cache_key(
-        "  which database is SOURCE of truth?  ", public
-    ) == expected
+    assert generate_exact_cache_key("  which database is SOURCE of truth?  ", public) == expected
 
 
 def test_exact_key_uses_documented_inputs_including_shared_scope() -> None:
@@ -70,7 +68,9 @@ def test_exact_key_uses_documented_inputs_including_shared_scope() -> None:
     shared = ACLScope.shared("team_a")
 
     base = generate_exact_cache_key(query, alice, owner_user_id="usr_alice_01")
-    assert base != generate_exact_cache_key("  WHAT is the oncall POLICY? ", shared, owner_user_id="usr_alice_01")
+    assert base != generate_exact_cache_key(
+        "  WHAT is the oncall POLICY? ", shared, owner_user_id="usr_alice_01"
+    )
     assert base != generate_exact_cache_key(query, alice, owner_user_id="usr_bob_02")
     assert base != generate_exact_cache_key(
         query, alice, owner_user_id="usr_alice_01", index_version=DEFAULT_INDEX_VERSION + 1
@@ -130,7 +130,9 @@ def test_exact_cache_owner_isolation() -> None:
     ans = create_sample_answer(query, "Alice leads SRE.")
 
     cache.set(query, ans, ACLScope.owner("usr_alice_01"), owner_user_id="usr_alice_01")
-    assert cache.get(query, ACLScope.owner("usr_alice_01"), owner_user_id="usr_alice_01") is not None
+    assert (
+        cache.get(query, ACLScope.owner("usr_alice_01"), owner_user_id="usr_alice_01") is not None
+    )
     assert cache.get(query, ACLScope.owner("usr_bob_02"), owner_user_id="usr_bob_02") is None
     assert cache.get(query, ACLScope.public()) is None
 
@@ -166,9 +168,7 @@ def test_outbox_cache_invalidation_lifecycle() -> None:
     )
     version = cache.current_index_version("usr_alice_01")
     assert version == DEFAULT_INDEX_VERSION + 1
-    assert cache.get(
-        query, acl, index_version=version, owner_user_id="usr_alice_01"
-    ) is None
+    assert cache.get(query, acl, index_version=version, owner_user_id="usr_alice_01") is None
 
 
 def test_upload_version_bump_turns_repeat_hit_into_miss() -> None:

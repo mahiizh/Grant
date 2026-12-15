@@ -139,8 +139,7 @@ def test_entity_acl_leak_owner_ingested_before_shared() -> None:
     assert admin_path is not None
     assert list(admin_path) == ["HSM Vault", "PROTECTS", "Master Key"]
     admin_chunks = {
-        ev.chunk_id
-        for ev in graph.retrieve_path_evidence(list(admin_path), filter_criteria=admin)
+        ev.chunk_id for ev in graph.retrieve_path_evidence(list(admin_path), filter_criteria=admin)
     }
     assert "chk_secret_001" in admin_chunks
     assert "chk_shared_001" in admin_chunks

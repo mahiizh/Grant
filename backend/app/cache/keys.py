@@ -45,7 +45,11 @@ def generate_exact_cache_key(
         (acl_scope or ACLScope.public()).scope_key(),
         normalize_query(query),
     ]
-    normalized_mode = retrieval_mode.strip().lower() if isinstance(retrieval_mode, str) and retrieval_mode.strip() else None
+    normalized_mode = (
+        retrieval_mode.strip().lower()
+        if isinstance(retrieval_mode, str) and retrieval_mode.strip()
+        else None
+    )
     if normalized_mode and normalized_mode != "auto":
         parts.append(f"mode={normalized_mode}")
     if not use_rerank:

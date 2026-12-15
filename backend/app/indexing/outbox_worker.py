@@ -136,9 +136,7 @@ class OutboxWorker:
                             "owner_user_id": owner_user_id or "",
                             "source_kind": "chat",
                             "origin": ent.get("origin", payload.get("origin", "conversation")),
-                            "verified": bool(
-                                ent.get("verified", payload.get("verified", False))
-                            ),
+                            "verified": bool(ent.get("verified", payload.get("verified", False))),
                             "source_doc": ent.get("source_doc", payload.get("source_doc")),
                             "aliases": ent.get("aliases", []),
                         },
@@ -194,9 +192,7 @@ class OutboxWorker:
                 query_entities = payload.get("query_entities", [])
                 # Unverified answers never contribute extracted facts.
                 answer_entities = (
-                    payload.get("answer_entities", [])
-                    if source_kind != "unverified"
-                    else []
+                    payload.get("answer_entities", []) if source_kind != "unverified" else []
                 )
 
                 # History entities are resolved in Postgres when the answer is
@@ -366,7 +362,9 @@ class OutboxWorker:
                     await session.execute(
                         select(EntityRecord).where(EntityRecord.entity_id.in_(entity_counts))
                     )
-                ).scalars().all()
+                )
+                .scalars()
+                .all()
             )
             by_id = {record.entity_id: record for record in records}
             for entity_id in entity_counts:
@@ -413,10 +411,14 @@ class OutboxWorker:
             (
                 await session.execute(
                     select(EntityRecord.entity_id).where(
-                        ~EntityRecord.entity_id.in_(select(EntityMentionRecord.entity_id).distinct())
+                        ~EntityRecord.entity_id.in_(
+                            select(EntityMentionRecord.entity_id).distinct()
+                        )
                     )
                 )
-            ).scalars().all()
+            )
+            .scalars()
+            .all()
         )
         if not orphan_ids:
             return []

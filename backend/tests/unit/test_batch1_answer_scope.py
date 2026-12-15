@@ -61,9 +61,7 @@ def test_visible_evidence_keeps_thread_scope() -> None:
 
 def test_every_owner_in_thread_scope_must_see_evidence() -> None:
     thread_scope = ACLScope(owner_user_ids=frozenset({"alice", "bob"}))
-    evidence = [
-        _evidence(chunk_id="alice_private", scope=ACLScope.owner("alice"), doc_id="doc_a")
-    ]
+    evidence = [_evidence(chunk_id="alice_private", scope=ACLScope.owner("alice"), doc_id="doc_a")]
 
     derived = derive_answer_scope(
         thread_scope=thread_scope,

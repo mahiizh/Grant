@@ -31,7 +31,9 @@ async def _verify_postgres(session: AsyncSession, doc_id: str) -> StoreDeleteRes
         select(func.count()).select_from(ChunkRecord).where(ChunkRecord.doc_id == doc_id)
     )
     mention_count = await session.scalar(
-        select(func.count()).select_from(EntityMentionRecord).where(EntityMentionRecord.doc_id == doc_id)
+        select(func.count())
+        .select_from(EntityMentionRecord)
+        .where(EntityMentionRecord.doc_id == doc_id)
     )
     remaining = int(doc_count or 0) + int(chunk_count or 0) + int(mention_count or 0)
     return StoreDeleteResult(store="PostgreSQL", remaining=remaining, cleared=remaining == 0)

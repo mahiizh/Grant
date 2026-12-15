@@ -49,9 +49,9 @@ def generate_entity_id(
     normalized_name = normalize_entity_name(name)
     type_prefix = re.sub(r"[^\w-]", "", entity_type.strip().lower())[:8]
     scope_key = (acl_scope or ACLScope.public()).scope_key()
-    digest = hashlib.sha256(
-        f"{type_prefix}:{normalized_name}:{scope_key}".encode("utf-8")
-    ).hexdigest()[:10]
+    digest = hashlib.sha256(f"{type_prefix}:{normalized_name}:{scope_key}".encode()).hexdigest()[
+        :10
+    ]
     return f"ent_{type_prefix}_{normalized_name[:20]}_{digest}".strip("_")
 
 

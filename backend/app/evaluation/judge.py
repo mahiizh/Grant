@@ -63,6 +63,7 @@ def _import_deepeval() -> tuple[Any, Any, Any, Any]:
         ) from exc
     return GEval, DeepEvalBaseLLM, LLMTestCase, SingleTurnParams
 
+
 DEFAULT_JUDGE_THRESHOLD = 0.5
 
 CORRECTNESS_CRITERIA = (
@@ -154,7 +155,7 @@ def build_gateway_judge_model(
 ) -> Any:
     """Create a DeepEvalBaseLLM subclass delegating all completions to ``gateway``."""
 
-    class GatewayJudgeModel(base_cls):  # type: ignore[valid-type, misc]
+    class GatewayJudgeModel(base_cls):
         def __init__(self) -> None:
             self._adapter = _GatewayModelAdapter(gateway, model_name)
             self.name = model_name

@@ -119,8 +119,7 @@ def _summarize_ask(samples: list[PerfSample]) -> dict[str, Any]:
         "source_kinds": dict(sorted(source_kinds.items())),
         "routes": dict(sorted(routes.items())),
         "stage_timings_ms": {
-            stage: _latency_summary(values)
-            for stage, values in sorted(stage_values.items())
+            stage: _latency_summary(values) for stage, values in sorted(stage_values.items())
         },
     }
 
@@ -142,8 +141,7 @@ def _summarize_generic(samples: list[PerfSample]) -> dict[str, Any]:
         "error_count": len(samples) - len(ok_samples),
         "latency_ms": _latency_summary(latencies),
         "numeric_metadata": {
-            key: _latency_summary(values)
-            for key, values in sorted(numeric_fields.items())
+            key: _latency_summary(values) for key, values in sorted(numeric_fields.items())
         },
     }
 
@@ -189,8 +187,9 @@ def _fmt_ms(value: Any) -> str:
         return "n/a"
 
 
-
-def compare_fingerprints(expected: dict[str, Any], observed: dict[str, Any]) -> tuple[bool, list[str]]:
+def compare_fingerprints(
+    expected: dict[str, Any], observed: dict[str, Any]
+) -> tuple[bool, list[str]]:
     """Compare store/corpus fingerprints; return (ok, diffs)."""
     diffs: list[str] = []
     keys = sorted(set(expected) | set(observed))
@@ -214,11 +213,13 @@ def evaluate_canary_records(records: list[dict[str, Any]]) -> tuple[bool, list[s
     return (len(failures) == 0, failures)
 
 
-def evaluate_launch_validity(records: list[dict[str, Any]], fixture_by_id: dict[str, dict[str, Any]]) -> dict[str, Any]:
+def evaluate_launch_validity(
+    records: list[dict[str, Any]], fixture_by_id: dict[str, dict[str, Any]]
+) -> dict[str, Any]:
     """A launch is valid only when ACL/fixture pass expectations match for all records."""
     mismatches: list[str] = []
     for rec in records:
-        rid = rec.get("id")
+        rid = str(rec.get("id") or "")
         expected = fixture_by_id.get(rid, {})
         if not bool(rec.get("pass")):
             mismatches.append(f"{rid}:pass={rec.get('pass')} reason={rec.get('pass_reason')}")
@@ -230,13 +231,20 @@ def evaluate_launch_validity(records: list[dict[str, Any]], fixture_by_id: dict[
 
 
 def aggregate_valid_launches(launches: list[dict[str, Any]]) -> dict[str, Any]:
-    valid = [l for l in launches if l.get("valid")]
-    invalid = [l for l in launches if not l.get("valid")]
+    valid = [launch for launch in launches if launch.get("valid")]
+    invalid = [launch for launch in launches if not launch.get("valid")]
     return {
         "valid_runs": valid,
         "invalid_runs": len(invalid),
-        "excluded_run_indexes": [l.get("run_index") for l in invalid],
-        "invalid_launches": [{"run_index": l.get("run_index"), "reason": l.get("invalid_reason"), "mismatches": l.get("mismatches")} for l in invalid],
+        "excluded_run_indexes": [launch.get("run_index") for launch in invalid],
+        "invalid_launches": [
+            {
+                "run_index": launch.get("run_index"),
+                "reason": launch.get("invalid_reason"),
+                "mismatches": launch.get("mismatches"),
+            }
+            for launch in invalid
+        ],
     }
 
 
@@ -251,7 +259,10 @@ def evaluate_phase_c_guard(
     if not prepare_timestamp:
         return False, "missing_prepare_timestamp"
     if test_gate_timestamp and str(test_gate_timestamp) > str(prepare_timestamp):
-        return False, f"test_gate_ran_after_prepare test_gate={test_gate_timestamp} prepare={prepare_timestamp}"
+        return (
+            False,
+            f"test_gate_ran_after_prepare test_gate={test_gate_timestamp} prepare={prepare_timestamp}",
+        )
     if expected_fingerprint is not None and observed_fingerprint is not None:
         ok, diffs = compare_fingerprints(expected_fingerprint, observed_fingerprint)
         if not ok:
@@ -293,7 +304,9 @@ def render_markdown_report(report: dict[str, Any]) -> str:
     for kind, data in kinds.items():
         lines.extend([f"## {kind.title()}", ""])
         lat = data.get("latency_ms") or {}
-        lines.append(f"- Count: {data.get('count', 0)} (ok={data.get('ok_count', 0)}, errors={data.get('error_count', 0)})")
+        lines.append(
+            f"- Count: {data.get('count', 0)} (ok={data.get('ok_count', 0)}, errors={data.get('error_count', 0)})"
+        )
         lines.append(
             f"- Latency p50/p95/p99 (ms): {_fmt_ms(lat.get('p50'))} / {_fmt_ms(lat.get('p95'))} / {_fmt_ms(lat.get('p99'))}"
         )
@@ -306,14 +319,30 @@ def render_markdown_report(report: dict[str, Any]) -> str:
                 lines.append(f"- Routes: {routes}")
             stages = data.get("stage_timings_ms") or {}
             if stages:
-                lines.extend(["", "### Ask Stage Timings (ms)", "", "| Stage | p50 | p95 | p99 | mean |", "|---|---:|---:|---:|---:|"])
+                lines.extend(
+                    [
+                        "",
+                        "### Ask Stage Timings (ms)",
+                        "",
+                        "| Stage | p50 | p95 | p99 | mean |",
+                        "|---|---:|---:|---:|---:|",
+                    ]
+                )
                 for stage, stats in stages.items():
                     lines.append(
                         f"| {stage} | {_fmt_ms(stats.get('p50'))} | {_fmt_ms(stats.get('p95'))} | {_fmt_ms(stats.get('p99'))} | {_fmt_ms(stats.get('mean'))} |"
                     )
         numeric = data.get("numeric_metadata") or {}
         if numeric:
-            lines.extend(["", "### Numeric Metadata", "", "| Field | p50 | p95 | p99 | mean |", "|---|---:|---:|---:|---:|"])
+            lines.extend(
+                [
+                    "",
+                    "### Numeric Metadata",
+                    "",
+                    "| Field | p50 | p95 | p99 | mean |",
+                    "|---|---:|---:|---:|---:|",
+                ]
+            )
             for field, stats in numeric.items():
                 lines.append(
                     f"| {field} | {_fmt_ms(stats.get('p50'))} | {_fmt_ms(stats.get('p95'))} | {_fmt_ms(stats.get('p99'))} | {_fmt_ms(stats.get('mean'))} |"

@@ -192,10 +192,15 @@ def test_graph_paths_and_evidence_do_not_leak(chunks: list[Chunk]) -> None:
         chunks,
     )
 
-    assert graph.find_path("AliceOwner", "AliceSpec", filter_criteria=_filter(owner_user_id="bob")) is None
+    assert (
+        graph.find_path("AliceOwner", "AliceSpec", filter_criteria=_filter(owner_user_id="bob"))
+        is None
+    )
     assert graph.find_path("SharedOwner", "SharedSpec", filter_criteria=_filter()) is None
 
-    bob_path = graph.find_path("BobSpec", "PublicSpec", filter_criteria=_filter(owner_user_id="bob"))
+    bob_path = graph.find_path(
+        "BobSpec", "PublicSpec", filter_criteria=_filter(owner_user_id="bob")
+    )
     assert bob_path is not None
     bob_evidence = graph.retrieve_path_evidence(
         list(bob_path), filter_criteria=_filter(owner_user_id="bob")
@@ -211,9 +216,7 @@ def test_graph_paths_and_evidence_do_not_leak(chunks: list[Chunk]) -> None:
     )
     assert {item.doc_id for item in shared_evidence} == {SHARED_DOC}
 
-    admin_path = graph.find_path(
-        "AliceOwner", "AliceSpec", filter_criteria=_filter(is_admin=True)
-    )
+    admin_path = graph.find_path("AliceOwner", "AliceSpec", filter_criteria=_filter(is_admin=True))
     assert admin_path is not None
 
 
@@ -233,7 +236,6 @@ def test_exact_cache_is_keyed_by_owner_and_shared_scope(chunks: list[Chunk]) -> 
     answer = Answer(query=QUERY, answer="private", evidence=evidence)
 
     alice_filter = _filter(owner_user_id="alice")
-    bob_filter = _filter(owner_user_id="bob")
     shared_filter = _filter(shared_scope=SHARED_SCOPE)
     other_shared_filter = _filter(shared_scope="other-team")
 

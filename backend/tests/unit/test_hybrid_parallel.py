@@ -4,8 +4,6 @@ from typing import Any
 import pytest
 
 from app.core.acl import ACLScope
-from app.domain import Evidence, Provenance
-from app.retrieval.filters import RetrievalFilter
 from app.retrieval.hybrid import HybridRetriever
 
 
@@ -25,13 +23,28 @@ class _SlowRetriever:
 
 @pytest.mark.anyio
 async def test_hybrid_search_runs_dense_and_sparse_concurrently(monkeypatch: Any) -> None:
-    monkeypatch.setattr("app.retrieval.hybrid.get_settings", lambda: type("S", (), {
-        "RRF_K": 60, "HYBRID_PREFETCH_MULTIPLIER": 5, "RERANK_TIMEOUT_SECONDS": 5.0,
-        "RERANK_ENABLED": False, "RERANK_MAX_CANDIDATES": 10, "RERANK_MAX_LENGTH": 256,
-        "RERANK_ADAPTIVE_ENABLED": True, "RERANK_ADAPTIVE_CANDIDATES": 6,
-    })())
+    monkeypatch.setattr(
+        "app.retrieval.hybrid.get_settings",
+        lambda: type(
+            "S",
+            (),
+            {
+                "RRF_K": 60,
+                "HYBRID_PREFETCH_MULTIPLIER": 5,
+                "RERANK_TIMEOUT_SECONDS": 5.0,
+                "RERANK_ENABLED": False,
+                "RERANK_MAX_CANDIDATES": 10,
+                "RERANK_MAX_LENGTH": 256,
+                "RERANK_ADAPTIVE_ENABLED": True,
+                "RERANK_ADAPTIVE_CANDIDATES": 6,
+            },
+        )(),
+    )
     payload = {
-        "chunk_id": "c1", "doc_id": "d1", "text": "hello", "provenance": "p",
+        "chunk_id": "c1",
+        "doc_id": "d1",
+        "text": "hello",
+        "provenance": "p",
         "acl_scope": ACLScope.public().model_dump(mode="json"),
     }
     dense = _SlowRetriever(0.05, [("c1", 0.9, payload)])
@@ -53,7 +66,6 @@ async def test_hybrid_search_runs_dense_and_sparse_concurrently(monkeypatch: Any
 
 def test_hybrid_retriever_shares_qdrant_client(monkeypatch: Any) -> None:
     shared = object()
-    created: list[object] = []
 
     class FakeDense:
         def __init__(self, client: Any = None) -> None:
@@ -66,23 +78,49 @@ def test_hybrid_retriever_shares_qdrant_client(monkeypatch: Any) -> None:
     monkeypatch.setattr("app.retrieval.hybrid.DenseRetriever", FakeDense)
     monkeypatch.setattr("app.retrieval.hybrid.BM25Retriever", FakeSparse)
     monkeypatch.setattr("app.retrieval.hybrid.get_reranker", lambda: object())
-    monkeypatch.setattr("app.retrieval.hybrid.get_settings", lambda: type("S", (), {
-        "RRF_K": 60, "HYBRID_PREFETCH_MULTIPLIER": 5, "RERANK_TIMEOUT_SECONDS": 5.0,
-    })())
+    monkeypatch.setattr(
+        "app.retrieval.hybrid.get_settings",
+        lambda: type(
+            "S",
+            (),
+            {
+                "RRF_K": 60,
+                "HYBRID_PREFETCH_MULTIPLIER": 5,
+                "RERANK_TIMEOUT_SECONDS": 5.0,
+            },
+        )(),
+    )
 
     hybrid = HybridRetriever(client=shared)
     assert hybrid.dense.client is shared
     assert hybrid.sparse.client is shared
+
+
 @pytest.mark.anyio
 async def test_hybrid_disabled_store_not_marked_degraded(monkeypatch: Any) -> None:
     """An intentionally disabled/unconfigured store must not mark hybrid degraded."""
-    monkeypatch.setattr("app.retrieval.hybrid.get_settings", lambda: type("S", (), {
-        "RRF_K": 60, "HYBRID_PREFETCH_MULTIPLIER": 5, "RERANK_TIMEOUT_SECONDS": 5.0,
-        "RERANK_ENABLED": False, "RERANK_MAX_CANDIDATES": 10, "RERANK_MAX_LENGTH": 256,
-        "RERANK_ADAPTIVE_ENABLED": True, "RERANK_ADAPTIVE_CANDIDATES": 6,
-    })())
+    monkeypatch.setattr(
+        "app.retrieval.hybrid.get_settings",
+        lambda: type(
+            "S",
+            (),
+            {
+                "RRF_K": 60,
+                "HYBRID_PREFETCH_MULTIPLIER": 5,
+                "RERANK_TIMEOUT_SECONDS": 5.0,
+                "RERANK_ENABLED": False,
+                "RERANK_MAX_CANDIDATES": 10,
+                "RERANK_MAX_LENGTH": 256,
+                "RERANK_ADAPTIVE_ENABLED": True,
+                "RERANK_ADAPTIVE_CANDIDATES": 6,
+            },
+        )(),
+    )
     payload = {
-        "chunk_id": "c1", "doc_id": "d1", "text": "hello", "provenance": "p",
+        "chunk_id": "c1",
+        "doc_id": "d1",
+        "text": "hello",
+        "provenance": "p",
         "acl_scope": ACLScope.public().model_dump(mode="json"),
     }
     dense = _SlowRetriever(0.0, [("c1", 0.9, payload)])

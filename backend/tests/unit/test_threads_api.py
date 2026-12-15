@@ -16,7 +16,6 @@ from app.db.models import (
     EntityRecord,
     MessageRecord,
     OutboxEventRecord,
-    ThreadRecord,
 )
 from app.db.outbox import OutboxEventType
 from app.db.postgres import get_db_session
@@ -227,14 +226,10 @@ async def test_shared_member_sees_exact_redacted_answer_placeholder(
     test_session.expire_all()
 
     # Positive control: the owner still sees the complete answer.
-    owner_response = await client.get(
-        f"/api/v1/threads/{thread_id}", headers={"X-Dev-User": "bob"}
-    )
+    owner_response = await client.get(f"/api/v1/threads/{thread_id}", headers={"X-Dev-User": "bob"})
     assert owner_response.status_code == 200
     owner_message = next(
-        m
-        for m in owner_response.json()["messages"]
-        if m["message_id"] == "msg-shared-secret"
+        m for m in owner_response.json()["messages"] if m["message_id"] == "msg-shared-secret"
     )
     assert owner_message["content"] == private_answer
     assert owner_message["citations"][0]["text"] == private_answer
@@ -244,9 +239,7 @@ async def test_shared_member_sees_exact_redacted_answer_placeholder(
     )
     assert shared_response.status_code == 200
     shared_message = next(
-        m
-        for m in shared_response.json()["messages"]
-        if m["message_id"] == "msg-shared-secret"
+        m for m in shared_response.json()["messages"] if m["message_id"] == "msg-shared-secret"
     )
     assert shared_message["content"] == REDACTED_ANSWER
     assert shared_message["citations"] == []
@@ -316,27 +309,40 @@ async def test_unverified_answer_is_not_staged_as_graph_facts(
     answer_id = response.json()["message_id"]
 
     entity_rows = (
-        await test_session.execute(
-            select(EntityRecord).where(EntityRecord.canonical_name == "ZephyrLedger")
+        (
+            await test_session.execute(
+                select(EntityRecord).where(EntityRecord.canonical_name == "ZephyrLedger")
+            )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     mention_rows = (
-        await test_session.execute(
-            select(EntityMentionRecord).where(EntityMentionRecord.surface_form == "ZephyrLedger")
+        (
+            await test_session.execute(
+                select(EntityMentionRecord).where(
+                    EntityMentionRecord.surface_form == "ZephyrLedger"
+                )
+            )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     outbox_events = (
-        await test_session.execute(
-            select(OutboxEventRecord).where(OutboxEventRecord.aggregate_id == answer_id)
+        (
+            await test_session.execute(
+                select(OutboxEventRecord).where(OutboxEventRecord.aggregate_id == answer_id)
+            )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
 
     assert entity_rows == []
     assert mention_rows == []
     assert fake_index.upserts == []
     assert not any(
-        event.event_type == OutboxEventType.CHAT_GRAPH_UPSERTED.value
-        for event in outbox_events
+        event.event_type == OutboxEventType.CHAT_GRAPH_UPSERTED.value for event in outbox_events
     )
 
 

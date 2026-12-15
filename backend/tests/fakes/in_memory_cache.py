@@ -74,6 +74,7 @@ class FakeExactCache:
     ) -> str:
         if ttl_seconds is None:
             from app.cache.exact import DOCS_CACHE_TTL_SECONDS
+
             ttl_seconds = DOCS_CACHE_TTL_SECONDS
         self.last_set_ttl = ttl_seconds
         key = generate_exact_cache_key(

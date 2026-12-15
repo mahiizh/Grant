@@ -8,13 +8,13 @@ from __future__ import annotations
 
 import logging
 import uuid
-from enum import Enum
+from enum import StrEnum
 from typing import Any
 
 PUBLIC_ERROR_MESSAGE = "The request could not be completed."
 
 
-class PublicErrorCode(str, Enum):
+class PublicErrorCode(StrEnum):
     INTERNAL_ERROR = "internal_error"
     ASK_BUDGET_EXCEEDED = "ask_budget_exceeded"
 

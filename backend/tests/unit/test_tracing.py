@@ -9,8 +9,8 @@ from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExport
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import (
     SimpleSpanProcessor,
-    SpanExportResult,
     SpanExporter,
+    SpanExportResult,
 )
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
@@ -71,7 +71,9 @@ def _run(
     )
 
 
-@pytest.mark.parametrize("public_key,secret_key", [(None, None), ("pk-only", None), (None, "sk-only")])
+@pytest.mark.parametrize(
+    "public_key,secret_key", [(None, None), ("pk-only", None), (None, "sk-only")]
+)
 def test_no_exporter_created_when_langfuse_keys_unset(
     monkeypatch: pytest.MonkeyPatch, public_key: str | None, secret_key: str | None
 ) -> None:

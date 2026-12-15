@@ -74,7 +74,11 @@ class RetrievalFilter(BaseModel):
         if not self.is_admin:
             if allowed_owners and self.owner_user_id not in allowed_owners:
                 return False
-            if payload_owner and str(payload_owner) != self.owner_user_id and str(payload_owner) not in allowed_owners:
+            if (
+                payload_owner
+                and str(payload_owner) != self.owner_user_id
+                and str(payload_owner) not in allowed_owners
+            ):
                 return False
 
         return scope.permits(
@@ -129,7 +133,10 @@ class RetrievalFilter(BaseModel):
         )
         acl_should.append(
             models.Filter(
-                must=[models.IsNullCondition(is_null=models.PayloadField(key=key)) for key in public_fields]
+                must=[
+                    models.IsNullCondition(is_null=models.PayloadField(key=key))
+                    for key in public_fields
+                ]
             )
         )
         acl_should.append(

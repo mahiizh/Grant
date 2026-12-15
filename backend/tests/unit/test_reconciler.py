@@ -39,7 +39,9 @@ async def test_reconciler_entity_drift_is_report_only_without_repair(
     async def fake_verify() -> None:
         return None
 
-    async def fake_fetch_postgres() -> tuple[dict[str, dict[str, Any]], dict[str, set[str]], set[str]]:
+    async def fake_fetch_postgres() -> tuple[
+        dict[str, dict[str, Any]], dict[str, set[str]], set[str]
+    ]:
         return (
             {
                 "doc_rec_1": {
@@ -52,10 +54,14 @@ async def test_reconciler_entity_drift_is_report_only_without_repair(
             {"ent_missing_in_neo4j"},
         )
 
-    async def fake_fetch_qdrant(_qdrant: Any) -> tuple[set[str], dict[str, dict[str, dict[str, Any]]]]:
+    async def fake_fetch_qdrant(
+        _qdrant: Any,
+    ) -> tuple[set[str], dict[str, dict[str, dict[str, Any]]]]:
         return {"chk_rec_1"}, {"doc_rec_1": {"chk_rec_1": {"doc_checksum": checksum}}}
 
-    async def fake_fetch_neo4j(_neo4j: Any) -> tuple[set[str], dict[str, set[str]], set[str], dict[str, int]]:
+    async def fake_fetch_neo4j(
+        _neo4j: Any,
+    ) -> tuple[set[str], dict[str, set[str]], set[str], dict[str, int]]:
         return (
             {"doc_rec_1"},
             {"doc_rec_1": {"ent_ghost_in_neo4j"}},
@@ -108,7 +114,11 @@ async def test_reconciler_entity_drift_is_report_only_without_repair(
     monkeypatch.setattr(
         reconciler.OutboxService,
         "reconcile",
-        staticmethod(lambda **kw: _async_return({"processed_pruned": 0, "pending_compacted": 0, "pending_remaining": 0})),
+        staticmethod(
+            lambda **kw: _async_return(
+                {"processed_pruned": 0, "pending_compacted": 0, "pending_remaining": 0}
+            )
+        ),
     )
     monkeypatch.setattr(
         reconciler.OutboxService,

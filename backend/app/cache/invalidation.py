@@ -156,12 +156,12 @@ class CacheInvalidator:
                         "exact_keys_purged", 0
                     ) + self.exact_cache.invalidate_shared_scope(shared_scope)
                 # Any index mutation can make a public abstention answerable.
-                summary["exact_keys_purged"] = summary.get(
-                    "exact_keys_purged", 0
-                ) + self.exact_cache.invalidate_public_scope()
+                summary["exact_keys_purged"] = (
+                    summary.get("exact_keys_purged", 0) + self.exact_cache.invalidate_public_scope()
+                )
             else:
-                summary["redis_keys_purged"] = summary.get(
-                    "redis_keys_purged", 0
-                ) + self._purge_redis_public_scope()
+                summary["redis_keys_purged"] = (
+                    summary.get("redis_keys_purged", 0) + self._purge_redis_public_scope()
+                )
 
         return summary

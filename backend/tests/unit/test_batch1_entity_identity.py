@@ -11,7 +11,9 @@ from tests.fakes.in_memory_indexers import FakeEntityVectorIndex
 
 
 def test_acl_scope_stores_and_permits_all_grants() -> None:
-    scope = ACLScope(owner_user_ids=frozenset({"alice", "bob"}), shared_scopes=frozenset({"g1", "g2"}))
+    scope = ACLScope(
+        owner_user_ids=frozenset({"alice", "bob"}), shared_scopes=frozenset({"g1", "g2"})
+    )
 
     assert scope.permits(owner_user_id="alice")
     assert scope.permits(owner_user_id="bob")
@@ -44,7 +46,9 @@ def test_acl_scope_union_and_intersection_are_set_operations() -> None:
 
 def test_acl_scope_key_is_canonical_for_identity_and_vectors() -> None:
     left = ACLScope(owner_user_ids=frozenset({"bob", "alice"}), shared_scopes=frozenset({"b", "a"}))
-    right = ACLScope(owner_user_ids=frozenset({"alice", "bob"}), shared_scopes=frozenset({"a", "b"}))
+    right = ACLScope(
+        owner_user_ids=frozenset({"alice", "bob"}), shared_scopes=frozenset({"a", "b"})
+    )
     other = ACLScope.owner("alice")
 
     assert left.scope_key() == right.scope_key()
@@ -73,7 +77,9 @@ def test_generate_entity_id_is_scoped() -> None:
 
     assert len({public, alice, bob}) == 3
     assert public == generate_entity_id("PaymentGateway", "Service", acl_scope=ACLScope.public())
-    assert alice == generate_entity_id("PaymentGateway", "Service", acl_scope=ACLScope.owner("alice"))
+    assert alice == generate_entity_id(
+        "PaymentGateway", "Service", acl_scope=ACLScope.owner("alice")
+    )
     assert public == generate_entity_id("PaymentGateway", "Service")
 
 

@@ -57,7 +57,11 @@ def parse_standard_identifier(name: str) -> dict[str, str] | None:
     if not m:
         return None
     base = re.sub(r"\s+", " ", m.group("base")).strip().upper()
-    base = base.replace("ISO / IEC", "ISO/IEC").replace("ISO/ IEC", "ISO/IEC").replace("ISO /IEC", "ISO/IEC")
+    base = (
+        base.replace("ISO / IEC", "ISO/IEC")
+        .replace("ISO/ IEC", "ISO/IEC")
+        .replace("ISO /IEC", "ISO/IEC")
+    )
     suffix = m.group("suffix") or ""
     years = ISO_YEAR_RE.findall(suffix)
     # First year is the standard version; amendment years are stripped from identity.
@@ -97,7 +101,7 @@ def extract_version_tokens(name: str) -> tuple[str, tuple[str, ...]]:
     if iso:
         base = iso["base"].lower()
         version = iso["version"].lower()
-        versions = (version,) if version else ()
+        versions: tuple[str, ...] = (version,) if version else ()
         return base, versions
     versions = tuple(sorted(m.group(0).lower() for m in VERSION_RE.finditer(name)))
     base = VERSION_RE.sub(" ", name)
@@ -180,12 +184,18 @@ class EntityResolver:
         gateway: Any = None,  # ignored, kept for compatibility
     ) -> None:
         settings = get_settings()
-        self.sim_high = sim_high_threshold if sim_high_threshold is not None else settings.ENTITY_RESOLUTION_THRESHOLD
+        self.sim_high = (
+            sim_high_threshold
+            if sim_high_threshold is not None
+            else settings.ENTITY_RESOLUTION_THRESHOLD
+        )
         self.sim_low = sim_low_threshold
         self.embedding_service = get_embedding_service()
         self._cache: dict[tuple[str, str], bool] = {}
 
-    def is_same_entity_rule(self, name_a: str, type_a: str, name_b: str, type_b: str) -> bool | None:
+    def is_same_entity_rule(
+        self, name_a: str, type_a: str, name_b: str, type_b: str
+    ) -> bool | None:
         if type_group(type_a) != type_group(type_b):
             return False
         if names_differ_in_version_or_number(name_a, name_b):
@@ -257,7 +267,8 @@ def _record_in_scope(record: dict[str, Any], scope: ACLScope) -> bool:
         return not owner
     if scope.shared_scopes:
         return not owner and any(
-            shared in scope.shared_scopes for shared in str(record.get("shared_scope") or "").split(",")
+            shared in scope.shared_scopes
+            for shared in str(record.get("shared_scope") or "").split(",")
         )
     return owner == scope.owner_user_id
 
@@ -277,7 +288,9 @@ class IngestionEntityResolver:
         session: Any = None,
     ) -> None:
         settings = get_settings()
-        self.threshold = threshold if threshold is not None else settings.ENTITY_RESOLUTION_THRESHOLD
+        self.threshold = (
+            threshold if threshold is not None else settings.ENTITY_RESOLUTION_THRESHOLD
+        )
         self.top_k = settings.ENTITY_RESOLUTION_TOP_K
         self._entity_index = entity_index
         self._session = session
@@ -382,7 +395,9 @@ class IngestionEntityResolver:
                 existing.canonical_name = resolved.name
                 existing.entity_type = resolved.entity_type
                 existing.type_group = resolved.type_group
-                existing.aliases = list(dict.fromkeys([*(existing.aliases or []), *resolved.aliases]))
+                existing.aliases = list(
+                    dict.fromkeys([*(existing.aliases or []), *resolved.aliases])
+                )
                 if hasattr(existing, "acl_scope"):
                     existing.acl_scope = scope_payload
                 existing_origin = str(getattr(existing, "origin", "document") or "document")
@@ -464,7 +479,9 @@ class IngestionEntityResolver:
             if existing is None:
                 db.add(EntityMentionRecord(**mention))
             else:
-                existing.mention_count = int(existing.mention_count or 0) + int(mention["mention_count"] or 1)
+                existing.mention_count = int(existing.mention_count or 0) + int(
+                    mention["mention_count"] or 1
+                )
                 existing.surface_form = existing.surface_form or mention["surface_form"]
                 existing.entity_type = mention["entity_type"]
                 if mention.get("doc_id") and not existing.doc_id:
@@ -501,9 +518,7 @@ class IngestionEntityResolver:
         source_doc: str | None = None,
     ) -> tuple[ResolvedMention, list[dict[str, str]]]:
         """Resolve a mention to a canonical entity inside one exact ACL scope."""
-        scope = acl_scope or (
-            ACLScope.owner(owner_user_id) if owner_user_id else ACLScope.public()
-        )
+        scope = acl_scope or (ACLScope.owner(owner_user_id) if owner_user_id else ACLScope.public())
         if origin == "document" and source_doc is None:
             source_doc = doc_id
         scope_key = scope.scope_key()
@@ -572,7 +587,11 @@ class IngestionEntityResolver:
         extra_relations: list[dict[str, str]] = []
         if best is not None and best_rec is not None:
             canonical_entity_id = str(best_rec.get("entity_id") or best.get("entity_id"))
-            aliases = list(dict.fromkeys([*(best_rec.get("aliases") or []), str(best_rec.get("name", "")), name]))
+            aliases = list(
+                dict.fromkeys(
+                    [*(best_rec.get("aliases") or []), str(best_rec.get("name", "")), name]
+                )
+            )
             canonical_name = str(best_rec.get("name") or name)
             # Keep canonical type stable unless empty; majority-type computation moves to DB/mentions if needed.
             canonical_type = str(best_rec.get("entity_type") or entity_type)
@@ -600,7 +619,12 @@ class IngestionEntityResolver:
                 source_doc=source_doc,
             )
             await self._upsert_entity_record(
-                resolved, owner_user_id, scope, origin=origin, verified=verified, source_doc=source_doc
+                resolved,
+                owner_user_id,
+                scope,
+                origin=origin,
+                verified=verified,
+                source_doc=source_doc,
             )
         else:
             canonical_entity_id = generate_entity_id(name, entity_type, acl_scope=scope)
@@ -628,7 +652,12 @@ class IngestionEntityResolver:
                 source_doc=source_doc,
             )
             await self._upsert_entity_record(
-                resolved, owner_user_id, scope, origin=origin, verified=verified, source_doc=source_doc
+                resolved,
+                owner_user_id,
+                scope,
+                origin=origin,
+                verified=verified,
+                source_doc=source_doc,
             )
 
         await self._record_mention(
@@ -665,7 +694,9 @@ class IngestionEntityResolver:
                 if base_resolved.entity_id != resolved.entity_id:
                     # Show versioned name as alias on base node for discoverability.
                     if resolved.name not in base_resolved.aliases:
-                        base_resolved.aliases = list(dict.fromkeys([*base_resolved.aliases, resolved.name]))
+                        base_resolved.aliases = list(
+                            dict.fromkeys([*base_resolved.aliases, resolved.name])
+                        )
                         await self._upsert_entity_record(
                             base_resolved,
                             owner_user_id,
@@ -685,18 +716,17 @@ class IngestionEntityResolver:
                             verified=verified,
                             source_doc=source_doc,
                         )
-                    extra_relations.append(
-                        {
-                            "source_entity_id": resolved.entity_id,
-                            "target_entity_id": base_resolved.entity_id,
-                            "relation_type": "VERSION_OF",
-                            "source_name": resolved.name,
-                            "target_name": base_resolved.name,
-                            "target_entity_type": base_resolved.entity_type,
-                            "target_aliases": list(base_resolved.aliases),
-                            "target_type_group": base_resolved.type_group,
-                        }
-                    )
+                    rel_payload: dict[str, Any] = {
+                        "source_entity_id": resolved.entity_id,
+                        "target_entity_id": base_resolved.entity_id,
+                        "relation_type": "VERSION_OF",
+                        "source_name": resolved.name,
+                        "target_name": base_resolved.name,
+                        "target_entity_type": base_resolved.entity_type,
+                        "target_aliases": list(base_resolved.aliases),
+                        "target_type_group": base_resolved.type_group,
+                    }
+                    extra_relations.append(rel_payload)
 
         self._local_cache[cache_key] = resolved
         return resolved, extra_relations
@@ -749,8 +779,10 @@ class IngestionEntityResolver:
             entity_id = str(cand.get("entity_id") or "")
             rec = await self._lookup_entity(entity_id, acl_scope)
             candidate_scope_key = cand.get("scope_key")
-            if rec is None and cand.get("_name") and (
-                candidate_scope_key is None or str(candidate_scope_key) == scope_key
+            if (
+                rec is None
+                and cand.get("_name")
+                and (candidate_scope_key is None or str(candidate_scope_key) == scope_key)
             ):
                 rec = {
                     "entity_id": entity_id,
@@ -768,7 +800,9 @@ class IngestionEntityResolver:
             score = float(cand.get("_score", 0.0))
             if names_differ_in_version_or_number(base_name, cand_name):
                 continue
-            if score >= self.threshold or normalize_text_token(cand_name) == normalize_text_token(base_name):
+            if score >= self.threshold or normalize_text_token(cand_name) == normalize_text_token(
+                base_name
+            ):
                 best = cand
                 best_rec = rec
                 break
@@ -812,7 +846,12 @@ class IngestionEntityResolver:
                 source_doc=source_doc,
             )
         await self._upsert_entity_record(
-            resolved, owner_user_id, acl_scope, origin=origin, verified=verified, source_doc=source_doc
+            resolved,
+            owner_user_id,
+            acl_scope,
+            origin=origin,
+            verified=verified,
+            source_doc=source_doc,
         )
         await self._record_mention(
             entity_id=resolved.entity_id,

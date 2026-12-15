@@ -102,14 +102,11 @@ def test_inline_route_classification() -> None:
 
     # 2. Generic multi-hop -> graph (no corpus/team-specific keywords)
     assert (
-        classify_route("What is the upstream dependency chain for the payment service?")
-        == "graph"
+        classify_route("What is the upstream dependency chain for the payment service?") == "graph"
     )
 
     # 3. Global summary -> hybrid
-    assert (
-        classify_route("Summarize the responsibilities across all engineering teams") == "hybrid"
-    )
+    assert classify_route("Summarize the responsibilities across all engineering teams") == "hybrid"
 
     # 4. Local fact -> vector
     assert classify_route("Which database acts as the single source of truth?") == "vector"
@@ -402,23 +399,33 @@ async def test_orchestrator_honors_use_cache_retrieval_mode_and_use_rerank() -> 
     query = "Which database acts as the single source of truth?"
 
     # Warm hybrid+rerank=True
-    first = await orchestrator.run(query=query, retrieval_mode="hybrid", use_cache=True, use_rerank=True)
+    first = await orchestrator.run(
+        query=query, retrieval_mode="hybrid", use_cache=True, use_rerank=True
+    )
     assert first["is_cached"] is False
     assert rerank_flags[-1] is True
 
     # Identical flags hit cache
-    hit = await orchestrator.run(query=query, retrieval_mode="hybrid", use_cache=True, use_rerank=True)
+    hit = await orchestrator.run(
+        query=query, retrieval_mode="hybrid", use_cache=True, use_rerank=True
+    )
     assert hit["is_cached"] is True
 
     # use_cache=False bypasses cache hit
-    no_cache = await orchestrator.run(query=query, retrieval_mode="hybrid", use_cache=False, use_rerank=True)
+    no_cache = await orchestrator.run(
+        query=query, retrieval_mode="hybrid", use_cache=False, use_rerank=True
+    )
     assert no_cache["is_cached"] is False
 
     # use_rerank=False misses hybrid+rerank=True cache entry and passes rerank=False
-    no_rerank = await orchestrator.run(query=query, retrieval_mode="hybrid", use_cache=True, use_rerank=False)
+    no_rerank = await orchestrator.run(
+        query=query, retrieval_mode="hybrid", use_cache=True, use_rerank=False
+    )
     assert no_rerank["is_cached"] is False
     assert rerank_flags[-1] is False
 
     # Different retrieval_mode also misses hybrid entry
-    graph_mode = await orchestrator.run(query=query, retrieval_mode="graph", use_cache=True, use_rerank=True)
+    graph_mode = await orchestrator.run(
+        query=query, retrieval_mode="graph", use_cache=True, use_rerank=True
+    )
     assert graph_mode["is_cached"] is False

@@ -100,9 +100,7 @@ async def check_neo4j() -> ComponentHealth:
 
         ok = await asyncio.wait_for(_probe(), timeout=HEALTH_PROBE_TIMEOUT_SECONDS)
         if not ok:
-            return ComponentHealth(
-                status="unhealthy", latency_ms=0.0, error="Invalid ping result"
-            )
+            return ComponentHealth(status="unhealthy", latency_ms=0.0, error="Invalid ping result")
         latency = round((time.perf_counter() - start) * 1000, 2)
         return ComponentHealth(status="healthy", latency_ms=latency)
     except TimeoutError:

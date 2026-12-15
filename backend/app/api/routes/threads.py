@@ -4,6 +4,7 @@ import json
 import logging
 import time
 import uuid
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -45,6 +46,7 @@ from app.observability.tracer import export_spans_to_db
 from app.orchestration.answer_metadata import build_answer_metadata
 from app.orchestration.answer_scope import derive_answer_scope
 from app.orchestration.budget import AskBudgetExceededError, run_with_ask_budget
+from app.orchestration.state import RAGState
 
 logger = logging.getLogger(__name__)
 
@@ -54,7 +56,7 @@ REDACTED_ANSWER = "This answer used sources you don't have access to."
 
 
 def _thread_answer_metadata(
-    state: dict[str, Any],
+    state: Mapping[str, Any],
     *,
     thread_scope: ACLScope,
     owner_user_id: str | None,
@@ -217,7 +219,7 @@ def _ensure_thread_owner(thread: ThreadRecord, current_user: AuthenticatedUser) 
 
 def _build_pipeline_stages(
     *,
-    state: dict[str, Any],
+    state: Mapping[str, Any],
     rewritten: str,
     route: str,
     cache_status: str,
@@ -305,9 +307,7 @@ async def _stage_chat_graph(
 ) -> None:
     # Unverified or unsupported answers are model output, not graph facts.
     # Keep them out of entities, mentions, vectors and retrieval seeds.
-    if role == "assistant" and (
-        source_kind == "unverified" or not verified or not text.strip()
-    ):
+    if role == "assistant" and (source_kind == "unverified" or not verified or not text.strip()):
         return
     # Ask/chat paths never load GLiNER; deterministic extraction keeps the
     # request off the heavyweight entity model.
@@ -486,7 +486,9 @@ async def get_thread(
     result = await session.execute(stmt)
     thread = result.scalar_one_or_none()
     if not thread:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Thread '{thread_id}' not found")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=f"Thread '{thread_id}' not found"
+        )
     _ensure_thread_access(thread, current_user)
     return _to_thread_detail(thread, current_user)
 
@@ -507,7 +509,9 @@ async def update_thread(
     result = await session.execute(stmt)
     thread = result.scalar_one_or_none()
     if not thread:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Thread '{thread_id}' not found")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=f"Thread '{thread_id}' not found"
+        )
     _ensure_thread_owner(thread, current_user)
 
     if req.title is not None:
@@ -535,7 +539,9 @@ async def delete_thread(
     result = await session.execute(stmt)
     thread = result.scalar_one_or_none()
     if not thread:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Thread '{thread_id}' not found")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=f"Thread '{thread_id}' not found"
+        )
     _ensure_thread_owner(thread, current_user)
 
     OutboxService.stage_event(
@@ -583,7 +589,9 @@ async def send_message(
     result = await session.execute(stmt)
     thread = result.scalar_one_or_none()
     if not thread:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Thread '{thread_id}' not found")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=f"Thread '{thread_id}' not found"
+        )
     _ensure_thread_access(thread, current_user)
 
     if req.shared_scope:
@@ -596,7 +604,10 @@ async def send_message(
     # Mid-thread sharing changes are allowed for owners and admins only.
     if req.shared_scope and req.shared_scope != thread.shared_scope:
         if thread.owner_user_id != current_user.user_id and not current_user.is_admin:
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only the thread owner may change sharing")
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only the thread owner may change sharing",
+            )
         thread.shared_scope = req.shared_scope
 
     now = datetime.now(UTC)
@@ -669,7 +680,7 @@ async def send_message(
             )
             await asyncio.sleep(0.02)
 
-            async def run_and_signal() -> dict[str, Any]:
+            async def run_and_signal() -> RAGState:
                 try:
                     return await run_with_ask_budget(
                         orchestrator.run(
@@ -704,11 +715,7 @@ async def send_message(
                 )
                 yield _sse(
                     "error",
-                    {
-                        "detail": public_error_payload(
-                            PublicErrorCode.ASK_BUDGET_EXCEEDED
-                        )
-                    },
+                    {"detail": public_error_payload(PublicErrorCode.ASK_BUDGET_EXCEEDED)},
                 )
                 return
             except Exception as exc:
@@ -735,7 +742,7 @@ async def send_message(
             answer = state.get("answer", "")
             raw_evidence = state.get("evidence", [])
             source_kind = state.get("source_kind", "docs")
-            web_sources = list(state.get("web_sources", []) or [])
+            web_sources: list[dict[str, Any]] = []
             query_id = state.get("query_id")
             answer_id = state.get("answer_id")
             metadata = _thread_answer_metadata(
@@ -743,11 +750,7 @@ async def send_message(
             )
             answer_verified = source_kind == "docs" and bool(raw_evidence)
             answer_source_doc = next(
-                (
-                    str(getattr(ev, "doc_id"))
-                    for ev in raw_evidence
-                    if getattr(ev, "doc_id", None)
-                ),
+                (str(ev.doc_id) for ev in raw_evidence if getattr(ev, "doc_id", None)),
                 None,
             )
 
@@ -890,7 +893,7 @@ async def send_message(
     answer = state.get("answer", "")
     raw_evidence = state.get("evidence", [])
     source_kind = state.get("source_kind", "docs")
-    web_sources = list(state.get("web_sources", []) or [])
+    web_sources: list[dict[str, Any]] = []
     query_id = state.get("query_id")
     answer_id = state.get("answer_id")
     metadata = _thread_answer_metadata(
@@ -898,7 +901,7 @@ async def send_message(
     )
     answer_verified = source_kind == "docs" and bool(raw_evidence)
     answer_source_doc = next(
-        (str(getattr(ev, "doc_id")) for ev in raw_evidence if getattr(ev, "doc_id", None)),
+        (str(ev.doc_id) for ev in raw_evidence if getattr(ev, "doc_id", None)),
         None,
     )
 

@@ -80,7 +80,10 @@ def create_app() -> FastAPI:
         """Return a stable code; keep exception text and trace ID in server logs."""
         trace_id = new_error_trace_id()
         log_server_error(
-            logger, exc, operation=f"unhandled {request.method} {request.url.path}", trace_id=trace_id
+            logger,
+            exc,
+            operation=f"unhandled {request.method} {request.url.path}",
+            trace_id=trace_id,
         )
         return JSONResponse(
             status_code=500,

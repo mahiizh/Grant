@@ -15,9 +15,7 @@ from contextvars import ContextVar, Token
 from functools import wraps
 from typing import Any, TypeVar
 
-_STAGE_TIMINGS: ContextVar[dict[str, float] | None] = ContextVar(
-    "ask_stage_timings", default=None
-)
+_STAGE_TIMINGS: ContextVar[dict[str, float] | None] = ContextVar("ask_stage_timings", default=None)
 
 
 def start_stage_timings() -> tuple[dict[str, float], Token[dict[str, float] | None]]:

@@ -223,4 +223,3 @@ def test_deepeval_is_opt_in_and_not_imported_on_runner_load() -> None:
     assert Settings().EVAL_JUDGE_ENABLED is False
     assert judge_mod is not None and runner_mod is not None
     assert "deepeval" not in sys.modules
-

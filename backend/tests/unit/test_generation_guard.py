@@ -6,22 +6,16 @@ import pytest
 
 from app.core.acl import ACLScope
 from app.domain import Answer, Evidence, Provenance
+from app.graph.retrievers import GraphRetriever as RealGraphRetriever
 from app.llm.citations import verify_claim_citations
 from app.llm.gateway import ModelResponse
 from app.orchestration.workflow import (
     ABSTENTION_ANSWER,
     RAGOrchestrator,
 )
-from tests.fakes.fake_gateway import FakeModelGateway
-from tests.fakes.in_memory_retrievers import (
-    FakeGraphRetriever as GraphRetriever,
-)
-from tests.fakes.in_memory_retrievers import (
-    FakeHybridRetriever as HybridRetriever,
-)
-from tests.unit.test_orchestration import build_test_orchestrator
-from app.graph.retrievers import GraphRetriever as RealGraphRetriever
 from app.retrieval.hybrid import HybridRetriever as RealHybridRetriever
+from tests.fakes.fake_gateway import FakeModelGateway
+from tests.unit.test_orchestration import build_test_orchestrator
 
 GUARD_SPAN = "Generation Guard: rejected unsupported answer"
 CACHE_GUARD_SPAN = "Exact Cache: rejected invalid cached answer"

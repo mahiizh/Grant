@@ -270,8 +270,9 @@ class DocumentRepository:
         metadata.setdefault("source_kind", getattr(record, "source_kind", "document"))
         if getattr(record, "url", None):
             metadata.setdefault("url", record.url)
-        if getattr(record, "fetched_at", None):
-            metadata.setdefault("fetched_at", record.fetched_at.isoformat())
+        fetched_at = getattr(record, "fetched_at", None)
+        if fetched_at is not None:
+            metadata.setdefault("fetched_at", fetched_at.isoformat())
         return Chunk(
             chunk_id=record.chunk_id,
             doc_id=record.doc_id,
@@ -305,8 +306,9 @@ class DocumentRepository:
         metadata.setdefault("source_kind", getattr(record, "source_kind", "document"))
         if getattr(record, "url", None):
             metadata.setdefault("url", record.url)
-        if getattr(record, "fetched_at", None):
-            metadata.setdefault("fetched_at", record.fetched_at.isoformat())
+        fetched_at = getattr(record, "fetched_at", None)
+        if fetched_at is not None:
+            metadata.setdefault("fetched_at", fetched_at.isoformat())
         return Document(
             doc_id=record.doc_id,
             title=record.title,
@@ -377,11 +379,7 @@ class DocumentRepository:
         identity, owner ACL, source kind, title, and URL. The document checksum
         lets the reconciler detect stale points without a second Postgres lookup.
         """
-        owner = (
-            chunk.owner_user_id
-            or document.owner_user_id
-            or chunk.acl_scope.owner_user_id
-        )
+        owner = chunk.owner_user_id or document.owner_user_id or chunk.acl_scope.owner_user_id
         source_kind = str(chunk.metadata.get("source_kind", "document") or "document")
         return {
             "chunk_id": chunk.chunk_id,
@@ -457,7 +455,9 @@ class DocumentRepository:
                 # fields such as title, version, and metadata.
                 existing_doc.title = document.title
                 existing_doc.version = document.version
-                existing_doc.owner_user_id = document.owner_user_id or document.acl_scope.owner_user_id
+                existing_doc.owner_user_id = (
+                    document.owner_user_id or document.acl_scope.owner_user_id
+                )
                 existing_doc.shared_scope = document.acl_scope.shared_scope
                 existing_doc.content_hash = cls._effective_content_hash(document)
                 existing_doc.metadata_json = document.metadata
@@ -600,9 +600,7 @@ class DocumentRepository:
 
             if stale_chunk_ids:
                 message.subgraph_nodes = [
-                    node
-                    for node in (message.subgraph_nodes or [])
-                    if node not in stale_chunk_ids
+                    node for node in (message.subgraph_nodes or []) if node not in stale_chunk_ids
                 ]
 
         answers = (await session.execute(select(AnswerRecord))).scalars().all()
@@ -652,10 +650,7 @@ class DocumentRepository:
         if record is None:
             return None
 
-        changed = (
-            record.owner_user_id != owner_user_id
-            or record.shared_scope != shared_scope
-        )
+        changed = record.owner_user_id != owner_user_id or record.shared_scope != shared_scope
         record.owner_user_id = owner_user_id
         record.shared_scope = shared_scope
         doc_meta = dict(record.metadata_json or {})
@@ -681,13 +676,13 @@ class DocumentRepository:
             aggregate_id=doc_id,
             payload=cls._document_event_payload(domain, chunk_count=len(domain.chunks)),
         )
-        for chunk in domain.chunks:
+        for domain_chunk in domain.chunks:
             OutboxService.stage_event(
                 session=session,
                 event_type=OutboxEventType.CHUNK_UPSERTED,
                 aggregate_type="chunk",
-                aggregate_id=chunk.chunk_id,
-                payload=cls._chunk_event_payload(chunk, domain),
+                aggregate_id=domain_chunk.chunk_id,
+                payload=cls._chunk_event_payload(domain_chunk, domain),
             )
         OutboxService.stage_event(
             session=session,
