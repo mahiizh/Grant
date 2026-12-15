@@ -7,6 +7,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
+from app.core.store_guard import StoreGuardError
 from app.db.models import DocumentRecord, EntityMentionRecord, EntityRecord
 from app.db.outbox import OutboxEventType, OutboxService
 from app.db.postgres import (
@@ -115,6 +116,8 @@ async def run_reconciliation(repair: bool = False, dry_run: bool = False) -> int
     print("=" * 60)
     print("GraphRAG Multi-Store Storage Reconciler")
     print("=" * 60)
+    if dry_run and repair:
+        raise StoreGuardError("reconciler --dry-run cannot be combined with --repair")
     if dry_run:
         print("Mode: DRY RUN (no writes)")
 
@@ -151,7 +154,7 @@ async def run_reconciliation(repair: bool = False, dry_run: bool = False) -> int
 
     if dry_run:
         qdrant = QdrantIndexer(read_only=True)
-        entity_index = EntityVectorIndex()
+        entity_index = EntityVectorIndex(read_only=True)
         neo4j = Neo4jIndexer(read_only=True)
     else:
         qdrant = QdrantIndexer()

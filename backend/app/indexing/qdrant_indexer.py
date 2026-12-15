@@ -6,7 +6,7 @@ from qdrant_client import AsyncQdrantClient, models
 
 from app.core.acl import ACLScope
 from app.core.config import get_settings
-from app.core.store_guard import assert_writable_stores
+from app.core.store_guard import StoreGuardError, assert_writable_stores
 from app.retrieval.embeddings import get_embedding_service
 
 logger = logging.getLogger(__name__)
@@ -29,12 +29,22 @@ class QdrantIndexer:
         settings = get_settings()
         if not read_only:
             assert_writable_stores(settings)
+        self._read_only = read_only
         self.collection_name = settings.QDRANT_COLLECTION
         self.client = client or AsyncQdrantClient(
             url=f"http://{settings.QDRANT_HOST}:{settings.QDRANT_PORT}",
             check_compatibility=False,
         )
         self.embedding_service = get_embedding_service()
+
+    @property
+    def read_only(self) -> bool:
+        return self._read_only
+
+    def _assert_writable(self) -> None:
+        if self._read_only:
+            raise StoreGuardError("QdrantIndexer is read_only=True and refuses writes")
+        assert_writable_stores(get_settings())
 
     async def upsert_chunk(
         self,
@@ -45,6 +55,7 @@ class QdrantIndexer:
         vector: list[float] | None = None,
     ) -> None:
         """Embed and upsert chunk with dense and sparse vectors and payload."""
+        self._assert_writable()
         data_payload = dict(payload or {})
         data_payload.setdefault("chunk_id", chunk_id)
         data_payload.setdefault("doc_id", doc_id)
@@ -78,6 +89,7 @@ class QdrantIndexer:
 
     async def delete_chunk(self, chunk_id: str) -> bool:
         """Remove a specific chunk by ID."""
+        self._assert_writable()
         pt_id = chunk_id_to_point_id(chunk_id)
         await self.client.delete(
             collection_name=self.collection_name,
@@ -87,6 +99,7 @@ class QdrantIndexer:
 
     async def delete_by_doc_id(self, doc_id: str) -> int:
         """Remove all chunks belonging to a document."""
+        self._assert_writable()
         flt = models.Filter(
             must=[
                 models.FieldCondition(
@@ -215,14 +228,31 @@ class EntityVectorIndex:
     entity_mentions and are synced via outbox.
     """
 
-    def __init__(self, client: AsyncQdrantClient | None = None) -> None:
+    def __init__(
+        self,
+        client: AsyncQdrantClient | None = None,
+        *,
+        read_only: bool = False,
+    ) -> None:
         settings = get_settings()
+        if not read_only:
+            assert_writable_stores(settings)
+        self._read_only = read_only
         self.collection_name = settings.QDRANT_ENTITY_COLLECTION
         self.client = client or AsyncQdrantClient(
             url=f"http://{settings.QDRANT_HOST}:{settings.QDRANT_PORT}",
             check_compatibility=False,
         )
         self.embedding_service = get_embedding_service()
+
+    @property
+    def read_only(self) -> bool:
+        return self._read_only
+
+    def _assert_writable(self) -> None:
+        if self._read_only:
+            raise StoreGuardError("EntityVectorIndex is read_only=True and refuses writes")
+        assert_writable_stores(get_settings())
 
     async def upsert_entity(
         self,
@@ -237,6 +267,7 @@ class EntityVectorIndex:
         verified: bool = True,
         source_doc: str | None = None,
     ) -> None:
+        self._assert_writable()
         text = f"{name} [{entity_type}]"
         dense = await self.embedding_service.aembed_query_dense(text)
         scope = acl_scope or (ACLScope.owner(owner_user_id) if owner_user_id else ACLScope.public())
@@ -327,6 +358,7 @@ class EntityVectorIndex:
         return entity_ids
 
     async def delete_by_owner(self, owner_user_id: str) -> None:
+        self._assert_writable()
         flt = models.Filter(
             must=[
                 models.FieldCondition(
@@ -340,6 +372,7 @@ class EntityVectorIndex:
         )
 
     async def delete_entities(self, entity_ids: list[str]) -> None:
+        self._assert_writable()
         if not entity_ids:
             return
         await self.client.delete(

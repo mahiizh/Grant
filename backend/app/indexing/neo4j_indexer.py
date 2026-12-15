@@ -8,7 +8,7 @@ from neo4j import AsyncDriver, AsyncGraphDatabase
 
 from app.core.acl import ACLScope
 from app.core.config import get_settings
-from app.core.store_guard import assert_writable_stores
+from app.core.store_guard import StoreGuardError, assert_writable_stores
 
 logger = logging.getLogger(__name__)
 
@@ -59,10 +59,20 @@ class Neo4jIndexer:
         settings = get_settings()
         if not read_only:
             assert_writable_stores(settings)
+        self._read_only = read_only
         self.uri = settings.NEO4J_URI
         self.auth = (settings.NEO4J_USER, settings.NEO4J_PASSWORD)
         self.database = settings.NEO4J_DATABASE
         self.driver = driver or AsyncGraphDatabase.driver(self.uri, auth=self.auth)
+
+    @property
+    def read_only(self) -> bool:
+        return self._read_only
+
+    def _assert_writable(self) -> None:
+        if self._read_only:
+            raise StoreGuardError("Neo4jIndexer is read_only=True and refuses writes")
+        assert_writable_stores(get_settings())
 
     async def merge_node(
         self,
@@ -78,6 +88,7 @@ class Neo4jIndexer:
         Entity ACLs are recalculated from linked Document nodes by
         :meth:`refresh_entity_props` after document edges are synced.
         """
+        self._assert_writable()
         cypher = """
         MERGE (n:Entity {id: $entity_id})
         ON CREATE SET
@@ -160,6 +171,7 @@ class Neo4jIndexer:
         properties: dict[str, Any] | None = None,
     ) -> str:
         """Idempotently create or update a relationship edge between two entities."""
+        self._assert_writable()
         rel_type_clean = (
             "".join(c if c.isalnum() else "_" for c in relation_type).upper() or "RELATES_TO"
         )
@@ -223,6 +235,7 @@ class Neo4jIndexer:
         ingested_at: str | None = None,
     ) -> None:
         """Create or update the Document node that owns document entity links."""
+        self._assert_writable()
         cypher = """
         MERGE (d:Document {doc_id: $doc_id})
         SET d.title = $title,
@@ -261,6 +274,7 @@ class Neo4jIndexer:
         ingested_at: str | None = None,
     ) -> None:
         """Replace a document's aggregated MENTIONS and CO_OCCURS edges."""
+        self._assert_writable()
         acl_json = json.dumps(acl_scope or {})
         acl_props = _acl_props(acl_scope)
         timestamp = _ingested_at(ingested_at)
@@ -350,6 +364,7 @@ class Neo4jIndexer:
         The stored scope is authoritative; it is never widened by a source that
         would otherwise collapse several owners into ``head(owners)``.
         """
+        self._assert_writable()
         ids = list(dict.fromkeys(entity_ids))
         if not ids:
             return
@@ -451,6 +466,7 @@ class Neo4jIndexer:
         owner_user_id: str | None,
     ) -> None:
         """Persist the Message node and MENTIONS edge backing a chat entity mention."""
+        self._assert_writable()
         cypher = """
         MERGE (m:Message {message_id: $message_id})
         SET m.id = $source_id,
@@ -507,6 +523,7 @@ class Neo4jIndexer:
         evidence_ids: list[str] | None = None,
     ) -> None:
         """Create Query/Answer nodes and their evidence and conversation edges."""
+        self._assert_writable()
         acl = dict(acl_scope or {})
         if owner_user_id and not acl.get("owner_user_id"):
             acl["owner_user_id"] = owner_user_id
@@ -648,6 +665,7 @@ class Neo4jIndexer:
 
     async def delete_by_doc_id(self, doc_id: str) -> int:
         """Remove a Document node, its aggregated edges, and orphaned entities."""
+        self._assert_writable()
         async with self.driver.session(database=self.database) as session:
             res = await session.run(
                 """
@@ -768,6 +786,7 @@ class Neo4jIndexer:
 
     async def delete_orphan_entities(self) -> int:
         """Delete entities with no Postgres-equivalent graph edges left."""
+        self._assert_writable()
         async with self.driver.session(database=self.database) as session:
             res = await session.run(
                 """
@@ -787,6 +806,7 @@ class Neo4jIndexer:
         owner_user_id: str | None = None,
     ) -> int:
         """Delete chat-sourced graph edges/nodes and remove orphaned entities."""
+        self._assert_writable()
         if not source_id and not thread_id:
             return 0
         async with self.driver.session(database=self.database) as session:

@@ -1,24 +1,26 @@
 import asyncio
 import hashlib
 import logging
+import re
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime
 from typing import Any
+from weakref import WeakSet
 
-from sqlalchemy import delete, select, text
-from sqlalchemy.engine import make_url
+from sqlalchemy import delete, event, select, text
+from sqlalchemy.engine import Connection, Engine, ExecutionContext, make_url
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
     async_sessionmaker,
     create_async_engine,
 )
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import ORMExecuteState, Session, selectinload
 
 from app.core.acl import ACLScope
 from app.core.config import get_settings
-from app.core.store_guard import assert_writable_stores
+from app.core.store_guard import StoreGuardError, assert_writable_stores
 from app.db.models import AnswerRecord, Base, ChunkRecord, DocumentRecord, MessageRecord
 from app.db.outbox import OutboxEventType, OutboxService
 from app.domain import (
@@ -33,10 +35,105 @@ logger = logging.getLogger(__name__)
 _engine: AsyncEngine | None = None
 _engine_loop: asyncio.AbstractEventLoop | None = None
 _session_factory: async_sessionmaker[AsyncSession] | None = None
+_ro_engine: AsyncEngine | None = None
+_ro_engine_loop: asyncio.AbstractEventLoop | None = None
+_ro_session_factory: async_sessionmaker[AsyncSession] | None = None
+_read_only_engines: WeakSet[Engine] = WeakSet()
+
+_SQL_COMMENT_RE = re.compile(r"/\*.*?\*/|--[^\r\n]*", re.DOTALL)
+_SQL_STRING_RE = re.compile(r"'(?:''|[^'])*'|\"(?:\"\"|[^\"])*\"")
+_READ_ONLY_SQL_HEADS = frozenset({"SELECT", "SHOW", "EXPLAIN", "PRAGMA", "VALUES", "WITH"})
+_WRITE_SQL_RE = re.compile(
+    r"\b(INSERT|UPDATE|DELETE|MERGE|REPLACE|UPSERT|CREATE|ALTER|DROP|TRUNCATE|"
+    r"GRANT|REVOKE|COPY|VACUUM|REINDEX|CLUSTER|CALL)\b"
+)
+
+
+def _assert_read_only_sql(statement: str) -> None:
+    stripped = _SQL_COMMENT_RE.sub(" ", statement or "")
+    cleaned = _SQL_STRING_RE.sub(" ", stripped).strip().upper()
+    if not cleaned:
+        return
+    match = re.match(r"^\(?\s*([A-Z_]+)", cleaned)
+    head = match.group(1) if match else ""
+    if head not in _READ_ONLY_SQL_HEADS or _WRITE_SQL_RE.search(cleaned):
+        raise StoreGuardError("PostgreSQL client is read_only=True and refuses write queries")
+
+
+def _is_read_only_sync_session(session: Session) -> bool:
+    if bool(session.info.get("read_only")):
+        return True
+    bind = session.bind
+    if bind is not None:
+        sync_engine = getattr(bind, "engine", bind)
+        return sync_engine in _read_only_engines
+    return False
+
+
+def _assert_writable_session(session: AsyncSession) -> None:
+    sync_session = session.sync_session
+    if _is_read_only_sync_session(sync_session):
+        raise StoreGuardError("PostgreSQL session is read_only=True and refuses writes")
+
+
+@event.listens_for(Session, "before_flush")
+def _reject_read_only_orm_flush(
+    session: Session,
+    _flush_context: Any,
+    _instances: Any,
+) -> None:
+    if _is_read_only_sync_session(session) and (session.new or session.dirty or session.deleted):
+        raise StoreGuardError("PostgreSQL session is read_only=True and refuses ORM writes")
+
+
+@event.listens_for(Session, "do_orm_execute")
+def _reject_read_only_orm_execute(orm_execute_state: ORMExecuteState) -> None:
+    if not _is_read_only_sync_session(orm_execute_state.session):
+        return
+    if orm_execute_state.is_insert or orm_execute_state.is_update or orm_execute_state.is_delete:
+        raise StoreGuardError("PostgreSQL session is read_only=True and refuses write statements")
+    if isinstance(orm_execute_state.statement, object):
+        _assert_read_only_sql(str(orm_execute_state.statement))
+
+
+def _attach_read_only_guards(engine: AsyncEngine) -> None:
+    sync_engine = engine.sync_engine
+    if sync_engine in _read_only_engines:
+        return
+    _read_only_engines.add(sync_engine)
+
+    @event.listens_for(sync_engine, "before_cursor_execute")
+    def _reject_read_only_cursor_execute(
+        _conn: Connection,
+        _cursor: Any,
+        statement: str,
+        _parameters: Any,
+        _context: ExecutionContext | None,
+        _executemany: bool,
+    ) -> None:
+        _assert_read_only_sql(statement)
+
+
+def _build_async_engine(url: str, *, app_env: str, read_only: bool) -> AsyncEngine:
+    if "sqlite" in url or app_env == "test":
+        from sqlalchemy.pool import NullPool
+
+        engine = create_async_engine(url, echo=False, poolclass=NullPool)
+    else:
+        engine = create_async_engine(
+            url,
+            echo=False,
+            pool_pre_ping=True,
+            pool_size=10,
+            max_overflow=20,
+        )
+    if read_only:
+        _attach_read_only_guards(engine)
+    return engine
 
 
 def get_engine(db_url: str | None = None, *, read_only: bool = False) -> AsyncEngine:
-    global _engine, _engine_loop
+    global _engine, _engine_loop, _ro_engine, _ro_engine_loop
     current_loop: asyncio.AbstractEventLoop | None = None
     with suppress(RuntimeError):
         current_loop = asyncio.get_running_loop()
@@ -45,29 +142,25 @@ def get_engine(db_url: str | None = None, *, read_only: bool = False) -> AsyncEn
     if db_url is None and not read_only:
         assert_writable_stores(settings)
 
-    if (
-        _engine is None
-        or db_url is not None
-        or (_engine_loop is not None and current_loop is not None and current_loop != _engine_loop)
-    ):
-        url = db_url or settings.database_url
-        # Adjust pool parameters based on SQLite vs Postgres vs test environment
-        if "sqlite" in url or settings.APP_ENV == "test":
-            from sqlalchemy.pool import NullPool
+    url = db_url or settings.database_url
+    if db_url is not None:
+        return _build_async_engine(url, app_env=settings.APP_ENV, read_only=read_only)
 
-            engine = create_async_engine(url, echo=False, poolclass=NullPool)
-        else:
-            engine = create_async_engine(
-                url,
-                echo=False,
-                pool_pre_ping=True,
-                pool_size=10,
-                max_overflow=20,
-            )
-        if db_url is None:
-            _engine = engine
-            _engine_loop = current_loop
-        return engine
+    if read_only:
+        if _ro_engine is None or (
+            _ro_engine_loop is not None
+            and current_loop is not None
+            and current_loop != _ro_engine_loop
+        ):
+            _ro_engine = _build_async_engine(url, app_env=settings.APP_ENV, read_only=True)
+            _ro_engine_loop = current_loop
+        return _ro_engine
+
+    if _engine is None or (
+        _engine_loop is not None and current_loop is not None and current_loop != _engine_loop
+    ):
+        _engine = _build_async_engine(url, app_env=settings.APP_ENV, read_only=False)
+        _engine_loop = current_loop
     return _engine
 
 
@@ -76,13 +169,31 @@ def get_session_factory(
     *,
     read_only: bool = False,
 ) -> async_sessionmaker[AsyncSession]:
-    global _session_factory
+    global _session_factory, _ro_session_factory
     eng = engine or get_engine(read_only=read_only)
-    if _session_factory is None or engine is not None or _session_factory.kw.get("bind") != eng:
-        factory = async_sessionmaker(bind=eng, expire_on_commit=False, class_=AsyncSession)
-        if engine is None:
-            _session_factory = factory
-        return factory
+    is_ro = read_only or (eng.sync_engine in _read_only_engines)
+    session_info = {"read_only": True} if is_ro else {}
+
+    if engine is not None:
+        return async_sessionmaker(
+            bind=eng,
+            expire_on_commit=False,
+            class_=AsyncSession,
+            info=session_info,
+        )
+
+    if is_ro:
+        if _ro_session_factory is None or _ro_session_factory.kw.get("bind") != eng:
+            _ro_session_factory = async_sessionmaker(
+                bind=eng,
+                expire_on_commit=False,
+                class_=AsyncSession,
+                info=session_info,
+            )
+        return _ro_session_factory
+
+    if _session_factory is None or _session_factory.kw.get("bind") != eng:
+        _session_factory = async_sessionmaker(bind=eng, expire_on_commit=False, class_=AsyncSession)
     return _session_factory
 
 
@@ -93,6 +204,8 @@ async def init_db(engine: AsyncEngine | None = None) -> None:
     ``verify_schema`` for the startup guard.
     """
     eng = engine or get_engine()
+    if eng.sync_engine in _read_only_engines:
+        raise StoreGuardError("init_db refuses a read_only=True engine")
     async with eng.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
 
@@ -429,6 +542,7 @@ class DocumentRepository:
         are staged, so retries and duplicate ingest jobs cannot flood the outbox
         or re-embed identical chunks.
         """
+        _assert_writable_session(session)
         stmt = (
             select(DocumentRecord)
             .options(selectinload(DocumentRecord.chunks))
@@ -574,6 +688,7 @@ class DocumentRepository:
         citation payload, archived generations, evidence IDs, and subgraph
         nodes in the same transaction as the source mutation.
         """
+        _assert_writable_session(session)
         removed = 0
 
         messages = (await session.execute(select(MessageRecord))).scalars().all()
@@ -641,6 +756,7 @@ class DocumentRepository:
         entity, and edge ACL properties. A final cache event invalidates answers
         produced under the previous audience.
         """
+        _assert_writable_session(session)
         stmt = (
             select(DocumentRecord)
             .options(selectinload(DocumentRecord.chunks))
@@ -723,6 +839,7 @@ class DocumentRepository:
         doc_id: str,
     ) -> bool:
         """Delete document and stage deletion and cache invalidation outbox events."""
+        _assert_writable_session(session)
         stmt = select(DocumentRecord).where(DocumentRecord.doc_id == doc_id)
         result = await session.execute(stmt)
         record = result.scalar_one_or_none()
