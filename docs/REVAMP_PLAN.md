@@ -1,5 +1,7 @@
 # Grant revamp plan
 
+> **Historical note (archived, Nov 2026):** This was the initial revamp plan; see [`README.md`](../README.md) for current architecture and commands.
+
 ## Goal
 Upload a document → its entities appear in the graph. Ask anything → answer from docs,
 else the web (graspreach), else model knowledge, labeled by source. Every question,
