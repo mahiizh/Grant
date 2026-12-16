@@ -37,7 +37,10 @@ export function GraphPage() {
 
   // Expanded groups map: group_id -> detail payload
   const [expandedGroups, setExpandedGroups] = useState<Record<string, GraphGroupDetailData>>({});
+  const expandedGroupsRef = useRef<Record<string, GraphGroupDetailData>>({});
+  expandedGroupsRef.current = expandedGroups;
   const [expandingGroupId, setExpandingGroupId] = useState<string | null>(null);
+  const [focusedGroupId, setFocusedGroupId] = useState<string | null>(null);
 
   // Selected entity / node & 1-hop neighbors overlay
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
@@ -59,7 +62,10 @@ export function GraphPage() {
   // Fetch & expand a group in place while keeping other groups collapsed/unchanged
   const expandGroup = useCallback(
     async (groupId: string) => {
-      if (expandedGroups[groupId]) return;
+      if (expandedGroupsRef.current[groupId]) {
+        setFocusedGroupId(groupId);
+        return;
+      }
       setExpandingGroupId(groupId);
       try {
         const detail = await queryClient.fetchQuery({
@@ -67,13 +73,14 @@ export function GraphPage() {
           queryFn: () => fetchGraphGroupDetail(groupId, 150),
         });
         setExpandedGroups((prev) => ({ ...prev, [groupId]: detail }));
+        setFocusedGroupId(groupId);
       } catch (err) {
         toast.error(err instanceof Error ? err.message : "Failed to expand group");
       } finally {
         setExpandingGroupId((prev) => (prev === groupId ? null : prev));
       }
     },
-    [expandedGroups, queryClient]
+    [queryClient]
   );
 
   const collapseGroup = useCallback(
@@ -83,17 +90,19 @@ export function GraphPage() {
         delete next[groupId];
         return next;
       });
-      if (selectedNodeId && expandedGroups[groupId]?.nodes.some((n) => n.id === selectedNodeId)) {
+      setFocusedGroupId((prev) => (prev === groupId ? null : prev));
+      if (selectedNodeId && expandedGroupsRef.current[groupId]?.nodes.some((n) => n.id === selectedNodeId)) {
         setSelectedNodeId(null);
         setNeighborTargetId(null);
         setShowInspector(false);
       }
     },
-    [expandedGroups, selectedNodeId]
+    [selectedNodeId]
   );
 
   const collapseAllGroups = useCallback(() => {
     setExpandedGroups({});
+    setFocusedGroupId(null);
     setSelectedNodeId(null);
     setNeighborTargetId(null);
     setShowInspector(false);
@@ -199,7 +208,8 @@ export function GraphPage() {
     }
 
     // 2. Expanded group member nodes & intra-group edges
-    for (const detail of Object.values(expandedGroups)) {
+    const groupAnchorMap = new Map<string, string>();
+    for (const [groupId, detail] of Object.entries(expandedGroups)) {
       if (detail.truncated) {
         truncations.push(
           `Group "${detail.label}" showing ${detail.shown_nodes} of ${detail.total_nodes} entities`
@@ -207,6 +217,9 @@ export function GraphPage() {
       }
       for (const n of detail.nodes) {
         nodeMap.set(n.id, n);
+        if (!groupAnchorMap.has(groupId)) {
+          groupAnchorMap.set(groupId, n.id);
+        }
       }
       for (const l of detail.links) {
         const key = `${l.source}__${l.target}__${l.relation}`;
@@ -214,18 +227,26 @@ export function GraphPage() {
       }
     }
 
-    // 3. Inter-group edges between still-collapsed groups
+    // 3. Inter-group edges between groups (or bridged to the expanded group's hub entity)
     for (const edge of interEdges) {
-      if (nodeMap.has(edge.source) && nodeMap.has(edge.target)) {
-        const key = `${edge.source}__${edge.target}__INTER_GROUP`;
-        linkMap.set(key, {
-          source: edge.source,
-          target: edge.target,
-          relation: "INTER_GROUP",
-          tier: 2,
-          weight: edge.weight,
-          count: edge.weight,
-        });
+      const resolvedSrc = nodeMap.has(edge.source)
+        ? edge.source
+        : groupAnchorMap.get(edge.source);
+      const resolvedTgt = nodeMap.has(edge.target)
+        ? edge.target
+        : groupAnchorMap.get(edge.target);
+      if (resolvedSrc && resolvedTgt && resolvedSrc !== resolvedTgt) {
+        const key = `${resolvedSrc}__${resolvedTgt}__INTER_GROUP`;
+        if (!linkMap.has(key)) {
+          linkMap.set(key, {
+            source: resolvedSrc,
+            target: resolvedTgt,
+            relation: "INTER_GROUP",
+            tier: 2,
+            weight: edge.weight,
+            count: edge.weight,
+          });
+        }
       }
     }
 
@@ -288,6 +309,7 @@ export function GraphPage() {
         void expandGroup(node.id);
         return;
       }
+      setFocusedGroupId(null);
       setSelectedNodeId(node.id);
       setNeighborTargetId(node.id);
       setShowInspector(true);
@@ -549,6 +571,7 @@ export function GraphPage() {
               selectedNodeId={selectedNodeId}
               onSelectNode={handleSelectCanvasNode}
               onExpandNeighbors={(node) => {
+                setFocusedGroupId(null);
                 setSelectedNodeId(node.id);
                 setNeighborTargetId(node.id);
                 setShowInspector(true);
@@ -556,6 +579,7 @@ export function GraphPage() {
               activePath={null}
               highlightedPathNodes={highlightedNodes}
               zoomToTrigger={zoomTrigger}
+              focusGroupId={focusedGroupId}
             />
           )}
 
@@ -576,7 +600,9 @@ export function GraphPage() {
               />
               <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-10 pointer-events-none hidden md:block">
                 <div className="px-3 py-1 rounded-full border border-zinc-800/80 bg-zinc-950/80 backdrop-blur-sm text-[11px] font-mono text-zinc-400">
-                  Click a group to expand · Hover an edge for relation label
+                  {expandedList.length > 0
+                    ? "Click an entity to inspect · Click × on an expanded chip to collapse"
+                    : "Click a group to expand · Hover an edge for relation label"}
                 </div>
               </div>
             </>
