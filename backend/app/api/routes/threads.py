@@ -7,7 +7,7 @@ import uuid
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import StreamingResponse
@@ -122,6 +122,14 @@ def _redact_message_item(item: MessageItem) -> MessageItem:
     return item
 
 
+def _normalize_legacy_source_kind(raw: Any) -> Literal["docs", "unverified"]:
+    """Map persisted source_kind values, treating retired 'web' rows as unverified."""
+    cleaned = str(raw or "").strip().lower()
+    if not cleaned or cleaned == "docs":
+        return "docs"
+    return "unverified"
+
+
 def _to_message_item(
     record: MessageRecord,
     viewer: AuthenticatedUser | None = None,
@@ -130,25 +138,29 @@ def _to_message_item(
     metadata = dict(getattr(record, "answer_metadata", None) or {})
     citations = [
         CitationItem(
-            chunk_id=c.get("chunk_id", ""),
-            doc_id=c.get("doc_id", ""),
-            text=c.get("text", ""),
-            score=float(c.get("score", 0.0)),
-            retrieval_method=c.get("retrieval_method", "vector"),
+            chunk_id=str(c.get("chunk_id") or ""),
+            doc_id=str(c.get("doc_id") or ""),
+            text=str(c.get("text") or ""),
+            score=float(c.get("score") or 0.0),
+            retrieval_method=str(c.get("retrieval_method") or "vector"),
             path=c.get("path"),
         )
         for c in (record.citations or [])
+        if isinstance(c, dict)
     ]
     stages = [
         PipelineStageItem(
-            id=s.get("id", ""),
-            label=s.get("label", ""),
-            status=s.get("status", "completed"),
+            id=str(s.get("id") or ""),
+            label=str(s.get("label") or ""),
+            status=str(s.get("status") or "completed"),
             duration_ms=s.get("duration_ms"),
             detail=s.get("detail"),
         )
         for s in (record.pipeline_stages or [])
+        if isinstance(s, dict)
     ]
+    normalized_source_kind = _normalize_legacy_source_kind(getattr(record, "source_kind", None))
+    default_source = "unverified" if normalized_source_kind == "unverified" else "docs"
 
     item = MessageItem(
         message_id=record.message_id,
@@ -168,8 +180,8 @@ def _to_message_item(
         subgraph_nodes=record.subgraph_nodes or [],
         feedback=record.feedback,
         feedback_note=record.feedback_note,
-        source_kind=getattr(record, "source_kind", "docs") or "docs",
-        source=str(metadata.get("source") or "docs"),
+        source_kind=normalized_source_kind,
+        source=str(metadata.get("source") or default_source),
         answer_path=list(metadata.get("answer_path") or []),
         top_score=float(metadata.get("top_score") or 0.0),
         stage_timings_ms=dict(metadata.get("stage_timings_ms") or {}),

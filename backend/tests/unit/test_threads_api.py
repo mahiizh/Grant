@@ -512,3 +512,49 @@ async def test_delete_thread_closes_outbox_worker_clients(
     deleted = await client.delete(f"/api/v1/threads/{thread_id}")
     assert deleted.status_code == 200
     assert closed == ["qdrant", "neo4j", "entity_indexer"]
+
+
+@pytest.mark.anyio
+async def test_get_thread_tolerates_legacy_web_message_rows(
+    client: AsyncClient,
+    test_session: AsyncSession,
+) -> None:
+    """Legacy messages persisted with source_kind='web' or nullable citation fields must not 500."""
+    from app.db.models import MessageRecord
+
+    created = await client.post("/api/v1/threads", json={"title": "Legacy web thread"})
+    assert created.status_code == 201
+    thread_id = created.json()["thread_id"]
+
+    test_session.add(
+        MessageRecord(
+            message_id="msg_legacy_web_1",
+            thread_id=thread_id,
+            owner_user_id="usr_alice_01",
+            role="assistant",
+            content="Legacy answer fetched before web grounding removal.",
+            route="web",
+            source_kind="web",
+            citations=[
+                {
+                    "chunk_id": None,
+                    "doc_id": None,
+                    "text": None,
+                    "score": None,
+                    "retrieval_method": None,
+                }
+            ],
+            pipeline_stages=[{"id": None, "label": None, "status": None}],
+        )
+    )
+    await test_session.commit()
+
+    resp = await client.get(f"/api/v1/threads/{thread_id}")
+    assert resp.status_code == 200
+    detail = resp.json()
+    assert len(detail["messages"]) == 1
+    msg = detail["messages"][0]
+    assert msg["source_kind"] == "unverified"
+    assert msg["source"] == "unverified"
+    assert msg["citations"][0]["chunk_id"] == ""
+    assert msg["pipeline_stages"][0]["status"] == "completed"
