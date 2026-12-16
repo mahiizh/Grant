@@ -205,15 +205,88 @@ export function GraphCanvas2D({
   const handleEngineStop = useCallback(() => {
     if (!fgRef.current) return;
     if (!focusNodeIfPositioned(selectedNodeId)) {
-      fgRef.current.zoomToFit(prefersReducedMotion ? 0 : 500, 36);
+      fgRef.current.zoomToFit(prefersReducedMotion ? 0 : 500, 84);
     }
   }, [selectedNodeId, focusNodeIfPositioned, prefersReducedMotion]);
 
   useEffect(() => {
     if (zoomToTrigger > 0 && fgRef.current) {
-      fgRef.current.zoomToFit(prefersReducedMotion ? 0 : 500, 36);
+      fgRef.current.zoomToFit(prefersReducedMotion ? 0 : 500, 84);
     }
   }, [zoomToTrigger, prefersReducedMotion]);
+
+  useEffect(() => {
+    const fg = fgRef.current;
+    if (!fg || typeof fg.d3Force !== "function") return;
+
+    const chargeForce = fg.d3Force("charge") as { strength?: (fn: (n: any) => number) => void } | undefined;
+    chargeForce?.strength?.((n: any) => (n.node_kind === "group" ? -620 : -140));
+
+    const linkForce = fg.d3Force("link") as { distance?: (fn: (l: any) => number) => void } | undefined;
+    linkForce?.distance?.((l: any) => (l.relation === "INTER_GROUP" ? 220 : 80));
+
+    let simNodes: any[] = [];
+    const collideForce = (alpha: number) => {
+      const strength = 0.55;
+      for (let i = 0; i < simNodes.length; i++) {
+        const a = simNodes[i];
+        if (typeof a.x !== "number" || typeof a.y !== "number") continue;
+        const rA = getNodeRadius(a);
+        const isGroupA = a.node_kind === "group";
+
+        for (let j = i + 1; j < simNodes.length; j++) {
+          const b = simNodes[j];
+          if (typeof b.x !== "number" || typeof b.y !== "number") continue;
+          const rB = getNodeRadius(b);
+          const isGroupB = b.node_kind === "group";
+
+          let dx = b.x - a.x;
+          let dy = b.y - a.y;
+          if (dx === 0 && dy === 0) {
+            const angle = ((i + j) % 8) * (Math.PI / 4);
+            dx = Math.cos(angle) * 0.5;
+            dy = Math.sin(angle) * 0.5;
+          }
+
+          if (isGroupA || isGroupB) {
+            const rx = (isGroupA ? Math.max(rA, 82) : rA) + (isGroupB ? Math.max(rB, 82) : rB) + 20;
+            const ry = rA + rB + 36;
+            const nx = dx / rx;
+            const ny = dy / ry;
+            const distSq = nx * nx + ny * ny;
+            if (distSq < 1 && distSq > 0) {
+              const dist = Math.sqrt(distSq);
+              const push = ((1 - dist) / dist) * strength * Math.max(alpha, 0.25);
+              const px = dx * push * 0.5;
+              const py = dy * push * 0.5;
+              if (a.fx == null) a.x -= px;
+              if (a.fy == null) a.y -= py;
+              if (b.fx == null) b.x += px;
+              if (b.fy == null) b.y += py;
+            }
+          } else {
+            const minDist = rA + rB + 14;
+            const distSq = dx * dx + dy * dy;
+            if (distSq < minDist * minDist && distSq > 0) {
+              const dist = Math.sqrt(distSq);
+              const push = ((minDist - dist) / dist) * strength * Math.max(alpha, 0.2);
+              const px = dx * push * 0.5;
+              const py = dy * push * 0.5;
+              if (a.fx == null) a.x -= px;
+              if (a.fy == null) a.y -= py;
+              if (b.fx == null) b.x += px;
+              if (b.fy == null) b.y += py;
+            }
+          }
+        }
+      }
+    };
+    collideForce.initialize = (ns: any[]) => {
+      simNodes = ns || [];
+    };
+    fg.d3Force("collide", collideForce as any);
+    fg.d3ReheatSimulation?.();
+  }, [visibleNodes, visibleLinks]);
 
   useEffect(() => {
     focusNodeIfPositioned(selectedNodeId);
@@ -330,15 +403,20 @@ export function GraphCanvas2D({
         isGroup || (globalScale > 1.1 && screenRadius > 4) || isHovered || isSelected || isPathNode;
 
       if (shouldDrawLabel && !isDimmed) {
-        const label = node.name;
-        const fontSize = Math.max((isGroup ? 11 : 10) / globalScale, 3);
+        const fullLabel = String(node.name || "");
+        const label =
+          isGroup && !isHovered && !isSelected && fullLabel.length > 36
+            ? `${fullLabel.slice(0, 35).trimEnd()}…`
+            : fullLabel;
+        const labelScale = isGroup ? Math.max(globalScale, 0.55) : globalScale;
+        const fontSize = Math.max((isGroup ? 11.5 : 10) / labelScale, 3);
         ctx.font = `${isGroup ? "600" : "400"} ${fontSize}px Inter, sans-serif`;
         ctx.textAlign = "center";
         ctx.textBaseline = "top";
 
         const textWidth = ctx.measureText(label).width;
-        const padding = 2.5 / globalScale;
-        const bgY = node.y + radius + 3 / globalScale;
+        const padding = 2.5 / labelScale;
+        const bgY = node.y + radius + 3 / labelScale;
 
         ctx.fillStyle = isLightCanvas ? "rgba(255, 255, 255, 0.92)" : "rgba(9, 9, 11, 0.88)";
         ctx.fillRect(
@@ -555,7 +633,7 @@ export function GraphCanvas2D({
         }}
         onEngineStop={handleEngineStop}
         onRenderFramePre={handleRenderFramePre}
-        cooldownTicks={120}
+        cooldownTicks={150}
         d3VelocityDecay={0.4}
       />
 
