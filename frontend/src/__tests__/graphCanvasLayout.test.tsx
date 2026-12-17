@@ -20,10 +20,20 @@ beforeAll(() => {
   }
 });
 
-const { forceSpy, registeredForces, reheatSpy, zoomToFitSpy, fgPropsCapture } = vi.hoisted(() => ({
+const {
+  forceSpy,
+  registeredForces,
+  reheatSpy,
+  zoomToFitSpy,
+  centerAtSpy,
+  zoomSpy,
+  fgPropsCapture,
+} = vi.hoisted(() => ({
   forceSpy: vi.fn(),
   reheatSpy: vi.fn(),
   zoomToFitSpy: vi.fn(),
+  centerAtSpy: vi.fn(),
+  zoomSpy: vi.fn((k?: number) => (k === undefined ? 1 : undefined)),
   registeredForces: new Map<string, unknown>(),
   fgPropsCapture: { current: null as Record<string, any> | null },
 }));
@@ -47,8 +57,8 @@ vi.mock("react-force-graph-2d", () => ({
       },
       d3ReheatSimulation: reheatSpy,
       zoomToFit: zoomToFitSpy,
-      centerAt: vi.fn(),
-      zoom: vi.fn(),
+      centerAt: centerAtSpy,
+      zoom: zoomSpy,
       resumeAnimation: vi.fn(),
       pauseAnimation: vi.fn(),
     }));
@@ -245,5 +255,62 @@ describe("GraphCanvas2D group spacing", () => {
 
     fgPropsCapture.current?.onEngineStop();
     expect(zoomToFitSpy).toHaveBeenCalledWith(expect.any(Number), 96, expect.any(Function));
+  });
+
+  it("configures bounded warmup/cooldown ticks, redraws hover via ref without recreating callbacks, and pans on panRequest", () => {
+    zoomSpy.mockClear();
+    centerAtSpy.mockClear();
+
+    const groupNodes: GraphNode[] = [
+      {
+        id: "grp_1",
+        name: "ISO 27001 · Annex A",
+        type: "group",
+        node_kind: "group",
+        description: "Group",
+        source_kind: "document",
+        source_kinds: ["document"],
+        degree: 0,
+        size: 10,
+        tier: 1,
+      },
+    ];
+
+    const { rerender } = render(
+      <GraphCanvas2D
+        nodes={groupNodes}
+        links={[]}
+        colorBy="type"
+        selectedNodeId={null}
+        onSelectNode={vi.fn()}
+        activePath={null}
+        highlightedPathNodes={new Set()}
+        zoomToTrigger={0}
+      />
+    );
+
+    expect(fgPropsCapture.current?.warmupTicks).toBe(70);
+    expect(fgPropsCapture.current?.cooldownTicks).toBe(80);
+
+    const initialPainter = fgPropsCapture.current?.nodeCanvasObject;
+    fgPropsCapture.current?.onNodeHover(groupNodes[0]);
+    expect(zoomSpy).toHaveBeenCalledWith(1);
+    expect(fgPropsCapture.current?.nodeCanvasObject).toBe(initialPainter);
+
+    rerender(
+      <GraphCanvas2D
+        nodes={groupNodes}
+        links={[]}
+        colorBy="type"
+        selectedNodeId={null}
+        onSelectNode={vi.fn()}
+        activePath={null}
+        highlightedPathNodes={new Set()}
+        zoomToTrigger={0}
+        panRequest={{ x: 120, y: -45, seq: 1 }}
+      />
+    );
+
+    expect(centerAtSpy).toHaveBeenCalledWith(120, -45, 350);
   });
 });

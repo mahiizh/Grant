@@ -3,7 +3,7 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { GraphCanvas2D } from "../features/GraphCanvas2D";
 import { GraphLegend } from "../features/GraphLegend";
-import { GraphMinimap } from "../features/GraphMinimap";
+import { GraphMinimap, MinimapViewport } from "../features/GraphMinimap";
 import { NodeInspectorPanel } from "../features/NodeInspectorPanel";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
@@ -47,11 +47,15 @@ export function GraphPage() {
   const [neighborTargetId, setNeighborTargetId] = useState<string | null>(null);
   const { data: neighborsData } = useEntityNeighbors(neighborTargetId);
 
-  // Canvas appearance controls (2D only)
+  // Canvas appearance & interaction controls (2D only)
   const [colorBy, setColorBy] = useState<"type" | "tier">("type");
   const [zoomTrigger, setZoomTrigger] = useState(0);
   const [showInspector, setShowInspector] = useState(false);
   const [showUnconnected, setShowUnconnected] = useState(false);
+  const [showAllEdges, setShowAllEdges] = useState(false);
+  const [inspectGroupId, setInspectGroupId] = useState<string | null>(null);
+  const [canvasViewport, setCanvasViewport] = useState<MinimapViewport | null>(null);
+  const [panRequest, setPanRequest] = useState<{ x: number; y: number; seq: number } | null>(null);
 
   // Search box state
   const [searchQuery, setSearchQuery] = useState("");
@@ -64,6 +68,8 @@ export function GraphPage() {
     async (groupId: string) => {
       if (expandedGroupsRef.current[groupId]) {
         setFocusedGroupId(groupId);
+        setInspectGroupId(groupId);
+        setShowInspector(true);
         return;
       }
       setExpandingGroupId(groupId);
@@ -74,6 +80,8 @@ export function GraphPage() {
         });
         setExpandedGroups((prev) => ({ ...prev, [groupId]: detail }));
         setFocusedGroupId(groupId);
+        setInspectGroupId(groupId);
+        setShowInspector(true);
       } catch (err) {
         toast.error(err instanceof Error ? err.message : "Failed to expand group");
       } finally {
@@ -85,24 +93,29 @@ export function GraphPage() {
 
   const collapseGroup = useCallback(
     (groupId: string) => {
+      const collapsedGroupNodes = expandedGroupsRef.current[groupId]?.nodes ?? [];
       setExpandedGroups((prev) => {
         const next = { ...prev };
         delete next[groupId];
         return next;
       });
       setFocusedGroupId((prev) => (prev === groupId ? null : prev));
-      if (selectedNodeId && expandedGroupsRef.current[groupId]?.nodes.some((n) => n.id === selectedNodeId)) {
+      setInspectGroupId((prev) => (prev === groupId ? null : prev));
+      if (selectedNodeId && collapsedGroupNodes.some((n) => n.id === selectedNodeId)) {
         setSelectedNodeId(null);
         setNeighborTargetId(null);
         setShowInspector(false);
+      } else if (inspectGroupId === groupId && !selectedNodeId) {
+        setShowInspector(false);
       }
     },
-    [selectedNodeId]
+    [selectedNodeId, inspectGroupId]
   );
 
   const collapseAllGroups = useCallback(() => {
     setExpandedGroups({});
     setFocusedGroupId(null);
+    setInspectGroupId(null);
     setSelectedNodeId(null);
     setNeighborTargetId(null);
     setShowInspector(false);
@@ -175,107 +188,137 @@ export function GraphPage() {
   }, [groupsData]);
 
   // Merge collapsed groups + expanded group members + loaded 1-hop neighbors
-  const { canvasNodes, canvasLinks, truncationMessages } = useMemo(() => {
-    const groups = groupsData?.groups ?? [];
-    const interEdges = groupsData?.edges ?? [];
-    const expandedIds = new Set(Object.keys(expandedGroups));
+  const { canvasNodes, canvasLinks, totalIntraLinks, shownIntraLinks, truncationMessages } =
+    useMemo(() => {
+      const groups = groupsData?.groups ?? [];
+      const interEdges = groupsData?.edges ?? [];
+      const expandedIds = new Set(Object.keys(expandedGroups));
 
-    const nodeMap = new Map<string, GraphNode>();
-    const linkMap = new Map<string, GraphLink>();
-    const truncations: string[] = [];
+      const nodeMap = new Map<string, GraphNode>();
+      const intraLinkMap = new Map<string, GraphLink>();
+      const overlayLinkMap = new Map<string, GraphLink>();
+      const truncations: string[] = [];
 
-    // 1. Collapsed group bubbles (hide singletons group by default unless toggled on)
-    for (const g of groups) {
-      const isUnconnected = Boolean(g.is_unconnected || g.group_id === "grp_unconnected");
-      if (isUnconnected && !showUnconnected) continue;
-      if (expandedIds.has(g.group_id)) continue;
-      nodeMap.set(g.group_id, {
-        id: g.group_id,
-        name: g.label,
-        type: "group",
-        node_kind: "group",
-        description: isUnconnected
-          ? `Unconnected entities with no visible co-occurrence edges (${g.size}). Click to expand.`
-          : `Topic community "${g.label}" (${g.size} entities). Click to expand.`,
-        source_kind: null,
-        source_kinds: [],
-        degree: g.size,
-        group_id: g.group_id,
-        size: g.size,
-        top_entities: g.top_entities,
-        tier: 1,
-      });
-    }
-
-    // 2. Expanded group member nodes & intra-group edges
-    const groupAnchorMap = new Map<string, string>();
-    for (const [groupId, detail] of Object.entries(expandedGroups)) {
-      if (detail.truncated) {
-        truncations.push(
-          `Group "${detail.label}" showing ${detail.shown_nodes} of ${detail.total_nodes} entities`
-        );
+      // 1. Collapsed group bubbles (hide singletons group by default unless toggled on)
+      for (const g of groups) {
+        const isUnconnected = Boolean(g.is_unconnected || g.group_id === "grp_unconnected");
+        if (isUnconnected && !showUnconnected) continue;
+        if (expandedIds.has(g.group_id)) continue;
+        nodeMap.set(g.group_id, {
+          id: g.group_id,
+          name: g.label,
+          type: "group",
+          node_kind: "group",
+          description: isUnconnected
+            ? `Unconnected entities with no visible co-occurrence edges (${g.size}). Click to expand.`
+            : `Topic community "${g.label}" (${g.size} entities). Click to expand.`,
+          source_kind: null,
+          source_kinds: [],
+          degree: g.size,
+          group_id: g.group_id,
+          size: g.size,
+          top_entities: g.top_entities,
+          tier: 1,
+        });
       }
-      for (const n of detail.nodes) {
-        nodeMap.set(n.id, n);
-        if (!groupAnchorMap.has(groupId)) {
-          groupAnchorMap.set(groupId, n.id);
+
+      // 2. Expanded group member nodes & intra-group edges
+      const groupAnchorMap = new Map<string, string>();
+      for (const [groupId, detail] of Object.entries(expandedGroups)) {
+        if (detail.truncated) {
+          truncations.push(
+            `Group "${detail.label}" showing ${detail.shown_nodes} of ${detail.total_nodes} entities`
+          );
         }
-      }
-      for (const l of detail.links) {
-        const key = `${l.source}__${l.target}__${l.relation}`;
-        if (!linkMap.has(key)) linkMap.set(key, l);
-      }
-    }
-
-    // 3. Inter-group edges between groups (or bridged to the expanded group's hub entity)
-    for (const edge of interEdges) {
-      const resolvedSrc = nodeMap.has(edge.source)
-        ? edge.source
-        : groupAnchorMap.get(edge.source);
-      const resolvedTgt = nodeMap.has(edge.target)
-        ? edge.target
-        : groupAnchorMap.get(edge.target);
-      if (resolvedSrc && resolvedTgt && resolvedSrc !== resolvedTgt) {
-        const key = `${resolvedSrc}__${resolvedTgt}__INTER_GROUP`;
-        if (!linkMap.has(key)) {
-          linkMap.set(key, {
-            source: resolvedSrc,
-            target: resolvedTgt,
-            relation: "INTER_GROUP",
-            tier: 2,
-            weight: edge.weight,
-            count: edge.weight,
-          });
-        }
-      }
-    }
-
-    // 4. 1-hop neighbor overlay (for searched / focused entity)
-    if (neighborsData) {
-      if (neighborsData.truncated) {
-        truncations.push(
-          `Neighbors capped at ${neighborsData.shown_neighbors} of ${neighborsData.total_neighbors}`
-        );
-      }
-      for (const n of neighborsData.nodes) {
-        if (!nodeMap.has(n.id)) {
+        for (const n of detail.nodes) {
           nodeMap.set(n.id, n);
+          if (!groupAnchorMap.has(groupId)) {
+            groupAnchorMap.set(groupId, n.id);
+          }
+        }
+        for (const l of detail.links) {
+          const key = `${l.source}__${l.target}__${l.relation}`;
+          if (!intraLinkMap.has(key)) intraLinkMap.set(key, l);
         }
       }
-      for (const l of neighborsData.links) {
-        const key = `${l.source}__${l.target}__${l.relation}`;
-        if (!linkMap.has(key)) {
-          linkMap.set(key, l);
-        }
-      }
-    }
 
-    return {
-      canvasNodes: Array.from(nodeMap.values()),
-      canvasLinks: Array.from(linkMap.values()),
-      truncationMessages: truncations,
-    };
-  }, [groupsData, expandedGroups, neighborsData, showUnconnected]);
+      // 3. Inter-group edges between groups (or bridged to the expanded group's hub entity)
+      for (const edge of interEdges) {
+        const resolvedSrc = nodeMap.has(edge.source)
+          ? edge.source
+          : groupAnchorMap.get(edge.source);
+        const resolvedTgt = nodeMap.has(edge.target)
+          ? edge.target
+          : groupAnchorMap.get(edge.target);
+        if (resolvedSrc && resolvedTgt && resolvedSrc !== resolvedTgt) {
+          const key = `${resolvedSrc}__${resolvedTgt}__INTER_GROUP`;
+          if (!overlayLinkMap.has(key)) {
+            overlayLinkMap.set(key, {
+              source: resolvedSrc,
+              target: resolvedTgt,
+              relation: "INTER_GROUP",
+              tier: 2,
+              weight: edge.weight,
+              count: edge.weight,
+            });
+          }
+        }
+      }
+
+      // 4. 1-hop neighbor overlay (for searched / focused entity)
+      if (neighborsData) {
+        if (neighborsData.truncated) {
+          truncations.push(
+            `Neighbors capped at ${neighborsData.shown_neighbors} of ${neighborsData.total_neighbors}`
+          );
+        }
+        for (const n of neighborsData.nodes) {
+          if (!nodeMap.has(n.id)) {
+            nodeMap.set(n.id, n);
+          }
+        }
+        for (const l of neighborsData.links) {
+          const key = `${l.source}__${l.target}__${l.relation}`;
+          if (!overlayLinkMap.has(key)) {
+            overlayLinkMap.set(key, l);
+          }
+        }
+      }
+
+      const allIntra = Array.from(intraLinkMap.values());
+      let visibleIntra = allIntra;
+      if (!showAllEdges && allIntra.length > 60) {
+        const sorted = [...allIntra].sort(
+          (a, b) => Number(b.count ?? b.weight ?? 1) - Number(a.count ?? a.weight ?? 1)
+        );
+        const kept = new Set<GraphLink>();
+        sorted.forEach((link, idx) => {
+          const weight = Number(link.count ?? link.weight ?? 1);
+          const touchesSelected =
+            Boolean(selectedNodeId) &&
+            (link.source === selectedNodeId || link.target === selectedNodeId);
+          if (idx < 80 || weight >= 2 || touchesSelected) {
+            kept.add(link);
+          }
+        });
+        visibleIntra = Array.from(kept);
+      }
+
+      return {
+        canvasNodes: Array.from(nodeMap.values()),
+        canvasLinks: [...visibleIntra, ...Array.from(overlayLinkMap.values())],
+        totalIntraLinks: allIntra.length,
+        shownIntraLinks: visibleIntra.length,
+        truncationMessages: truncations,
+      };
+    }, [
+      groupsData,
+      expandedGroups,
+      neighborsData,
+      showUnconnected,
+      showAllEdges,
+      selectedNodeId,
+    ]);
 
   const handleToggleUnconnected = useCallback(() => {
     setShowUnconnected((prev) => {
@@ -331,6 +374,11 @@ export function GraphPage() {
     () => new Set(Object.keys(expandedGroups)),
     [expandedGroups]
   );
+  const activeExpandedGroup = useMemo(() => {
+    const gid = selectedNode?.group_id || inspectGroupId;
+    if (gid && expandedGroups[gid]) return expandedGroups[gid];
+    return expandedList[0] ?? null;
+  }, [selectedNode?.group_id, inspectGroupId, expandedGroups, expandedList]);
 
   return (
     <div className="flex flex-col h-full bg-zinc-950 overflow-hidden select-none">
@@ -452,6 +500,24 @@ export function GraphPage() {
             </Button>
           )}
 
+          {totalIntraLinks > 60 && (
+            <button
+              type="button"
+              onClick={() => setShowAllEdges((prev) => !prev)}
+              aria-pressed={showAllEdges}
+              className={`h-7 px-2.5 rounded-md border text-xs font-mono flex items-center gap-1.5 transition-colors cursor-pointer ${
+                showAllEdges
+                  ? "border-amber-500/50 bg-amber-500/15 text-amber-300"
+                  : "border-zinc-800 bg-zinc-900 hover:bg-zinc-800 text-zinc-300"
+              }`}
+              title="Toggle dense intra-group co-occurrence edge filtering"
+            >
+              {showAllEdges
+                ? `Edges: All (${totalIntraLinks})`
+                : `Edges: Focused (${shownIntraLinks}/${totalIntraLinks})`}
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => setColorBy(colorBy === "type" ? "tier" : "type")}
@@ -482,9 +548,20 @@ export function GraphPage() {
               key={g.group_id}
               className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full border border-indigo-500/40 bg-indigo-500/15 text-indigo-200 font-mono"
             >
-              <span>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedNodeId(null);
+                  setNeighborTargetId(null);
+                  setFocusedGroupId(g.group_id);
+                  setInspectGroupId(g.group_id);
+                  setShowInspector(true);
+                }}
+                className="hover:text-white cursor-pointer"
+                title={`Browse members of ${g.label}`}
+              >
                 {g.label} ({g.shown_nodes})
-              </span>
+              </button>
               <button
                 type="button"
                 onClick={() => collapseGroup(g.group_id)}
@@ -580,6 +657,8 @@ export function GraphPage() {
               highlightedPathNodes={highlightedNodes}
               zoomToTrigger={zoomTrigger}
               focusGroupId={focusedGroupId}
+              panRequest={panRequest}
+              onViewportChange={setCanvasViewport}
             />
           )}
 
@@ -597,8 +676,12 @@ export function GraphPage() {
                 nodes={canvasNodes}
                 links={canvasLinks}
                 selectedNodeId={selectedNodeId}
+                viewport={canvasViewport}
+                onMinimapClick={(x, y) =>
+                  setPanRequest((prev) => ({ x, y, seq: (prev?.seq ?? 0) + 1 }))
+                }
               />
-              <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-10 pointer-events-none hidden md:block">
+              <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-10 pointer-events-none hidden xl:block">
                 <div className="px-3 py-1 rounded-full border border-zinc-800/80 bg-zinc-950/80 backdrop-blur-sm text-[11px] font-mono text-zinc-400">
                   {expandedList.length > 0
                     ? "Click an entity to inspect · Click × on an expanded chip to collapse"
@@ -609,13 +692,14 @@ export function GraphPage() {
           )}
         </div>
 
-        {/* Right Side Panel: Entity / Detail Inspector */}
+        {/* Right Side Panel: Entity / Group Inspector */}
         {showInspector && (
           <div className="w-[360px] shrink-0 h-full overflow-hidden">
             <NodeInspectorPanel
               node={selectedNode}
               nodes={canvasNodes}
               links={canvasLinks}
+              expandedGroup={activeExpandedGroup}
               onSelectNode={handleSelectInspectorNode}
               onExpandGroup={(gid) => void expandGroup(gid)}
               onCollapseGroup={collapseGroup}

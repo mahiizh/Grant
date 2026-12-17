@@ -1,14 +1,24 @@
 import { useMemo } from "react";
 import { GraphLink, GraphNode } from "../types/graph";
 
+export interface MinimapViewport {
+  centerX: number;
+  centerY: number;
+  widthWorld: number;
+  heightWorld: number;
+}
+
 export interface GraphMinimapProps {
   nodes: GraphNode[];
   links?: GraphLink[];
   selectedNodeId: string | null;
+  viewport?: MinimapViewport | null;
   onMinimapClick?: (x: number, y: number) => void;
 }
 
 const TYPE_COLORS: Record<string, string> = {
+  group: "#6366F1",
+  entity: "#8B5CF6",
   mechanism: "#F59E0B",
   database: "#38BDF8",
   person: "#8B5CF6",
@@ -19,6 +29,7 @@ const TYPE_COLORS: Record<string, string> = {
 export function GraphMinimap({
   nodes,
   selectedNodeId,
+  viewport = null,
   onMinimapClick,
 }: GraphMinimapProps) {
   const width = 160;
@@ -81,9 +92,33 @@ export function GraphMinimap({
     onMinimapClick(worldX, worldY);
   };
 
+  const viewportRect = useMemo(() => {
+    if (!viewport || !viewport.widthWorld || !viewport.heightWorld) {
+      return {
+        x: width * 0.25,
+        y: height * 0.22,
+        w: width * 0.5,
+        h: height * 0.55,
+      };
+    }
+    const tl = toMini(
+      viewport.centerX - viewport.widthWorld / 2,
+      viewport.centerY - viewport.heightWorld / 2
+    );
+    const br = toMini(
+      viewport.centerX + viewport.widthWorld / 2,
+      viewport.centerY + viewport.heightWorld / 2
+    );
+    const x1 = Math.max(2, Math.min(width - 6, tl.mx));
+    const y1 = Math.max(2, Math.min(height - 6, tl.my));
+    const x2 = Math.max(x1 + 6, Math.min(width - 2, br.mx));
+    const y2 = Math.max(y1 + 6, Math.min(height - 2, br.my));
+    return { x: x1, y: y1, w: x2 - x1, h: y2 - y1 };
+  }, [viewport, bounds]);
+
   return (
-    <div className="absolute bottom-4 right-4 z-10 w-[160px] h-[110px] rounded-xl border border-zinc-800/80 bg-zinc-950/80 backdrop-blur-md shadow-xl overflow-hidden select-none pointer-events-auto">
-      <div className="absolute top-1 left-2 text-[9px] font-mono text-zinc-500 uppercase tracking-wider">
+    <div className="hidden sm:block absolute bottom-4 right-4 z-10 w-[160px] h-[110px] rounded-xl border border-zinc-800/80 bg-zinc-950/80 backdrop-blur-md shadow-xl overflow-hidden select-none pointer-events-auto">
+      <div className="absolute top-1 left-2 text-[9px] font-mono text-zinc-500 uppercase tracking-wider pointer-events-none">
         Minimap
       </div>
       <svg
@@ -96,14 +131,15 @@ export function GraphMinimap({
         {nodes.map((node: any) => {
           const { mx, my } = toMini(node.x ?? 0, node.y ?? 0);
           const isSelected = node.id === selectedNodeId;
-          const color = TYPE_COLORS[node.type] || "#8B5CF6";
+          const isGroup = node.node_kind === "group";
+          const color = isGroup ? "#6366F1" : TYPE_COLORS[node.type] || "#8B5CF6";
 
           return (
             <circle
               key={node.id}
               cx={mx}
               cy={my}
-              r={isSelected ? 4 : 2}
+              r={isSelected ? 4.5 : isGroup ? 3.5 : 2}
               fill={isSelected ? "#FFFFFF" : color}
               stroke={isSelected ? "#38BDF8" : "none"}
               strokeWidth={1.5}
@@ -112,14 +148,14 @@ export function GraphMinimap({
           );
         })}
 
-        {/* Viewport Frame Box indicator */}
+        {/* Live Viewport Frame Box indicator */}
         <rect
-          x={width * 0.25}
-          y={height * 0.22}
-          width={width * 0.5}
-          height={height * 0.55}
-          fill="rgba(56, 189, 248, 0.05)"
-          stroke="rgba(56, 189, 248, 0.4)"
+          x={viewportRect.x}
+          y={viewportRect.y}
+          width={viewportRect.w}
+          height={viewportRect.h}
+          fill="rgba(56, 189, 248, 0.06)"
+          stroke="rgba(56, 189, 248, 0.45)"
           strokeWidth={1}
           strokeDasharray="2 2"
           rx={3}

@@ -18,6 +18,7 @@ vi.mock("../features/GraphCanvas2D", () => ({
 
 import { NodeInspectorPanel } from "../features/NodeInspectorPanel";
 import { EvidenceInspector } from "../features/EvidenceInspector";
+import { GraphMinimap } from "../features/GraphMinimap";
 import { useEntityDetail } from "../lib/api/hooks/useGraph";
 
 const entityNode: GraphNode = {
@@ -132,5 +133,77 @@ describe("Graph UI & Evidence Inspector", () => {
     expect(screen.getByText("Traversed Path")).toBeTruthy();
     expect(screen.getByText("ent-1")).toBeTruthy();
     expect(screen.getByText("ent-2")).toBeTruthy();
+  });
+
+  it("renders searchable weighted-degree sorted Group Members panel and triggers onSelectNode", () => {
+    const onSelectNode = vi.fn();
+    render(
+      <MemoryRouter>
+        <NodeInspectorPanel
+          node={null}
+          expandedGroup={{
+            group_id: "grp-1",
+            label: "Security Controls",
+            size: 2,
+            total_nodes: 2,
+            shown_nodes: 2,
+            truncated: false,
+            nodes: [
+              {
+                ...entityNode,
+                id: "ent-low",
+                name: "Backup Policy",
+                weighted_degree: 2,
+              },
+              {
+                ...entityNode,
+                id: "ent-high",
+                name: "ISO 27001",
+                weighted_degree: 12,
+              },
+            ],
+            links: [],
+          }}
+          nodes={[]}
+          links={[]}
+          onSelectNode={onSelectNode}
+        />
+      </MemoryRouter>
+    );
+
+    expect(screen.getByText("Security Controls")).toBeTruthy();
+    const filterInput = screen.getByPlaceholderText("Filter 2 members...");
+    fireEvent.change(filterInput, { target: { value: "ISO" } });
+    expect(screen.queryByText("Backup Policy")).toBeNull();
+    fireEvent.click(screen.getByText("ISO 27001"));
+    expect(onSelectNode).toHaveBeenCalledWith("ent-high");
+  });
+
+  it("renders GraphMinimap viewport frame and invokes onMinimapClick with world coordinates", () => {
+    const onMinimapClick = vi.fn();
+    const { container } = render(
+      <GraphMinimap
+        nodes={[
+          { ...entityNode, id: "g1", node_kind: "group", type: "group", x: -100, y: -50 } as GraphNode & {
+            x: number;
+            y: number;
+          },
+          { ...entityNode, id: "g2", node_kind: "group", type: "group", x: 100, y: 50 } as GraphNode & {
+            x: number;
+            y: number;
+          },
+        ]}
+        selectedNodeId="g1"
+        viewport={{ centerX: 0, centerY: 0, widthWorld: 100, heightWorld: 60 }}
+        onMinimapClick={onMinimapClick}
+      />
+    );
+
+    const svg = container.querySelector("svg");
+    const rect = container.querySelector("rect");
+    expect(svg).toBeTruthy();
+    expect(rect).toBeTruthy();
+    fireEvent.click(svg as SVGSVGElement, { clientX: 80, clientY: 55 });
+    expect(onMinimapClick).toHaveBeenCalledWith(expect.any(Number), expect.any(Number));
   });
 });

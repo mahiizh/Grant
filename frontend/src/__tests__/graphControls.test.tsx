@@ -288,6 +288,75 @@ describe("GraphPage 2D grouped explorer", () => {
     });
   });
 
+  it("filters dense intra-group edges to focused mode (>60 links) and toggles all edges", async () => {
+    const members = Array.from({ length: 15 }, (_, idx) => ({
+      id: `ent-${idx}`,
+      name: `Entity ${idx}`,
+      type: "entity",
+      node_kind: "entity" as const,
+      description: `Entity ${idx}`,
+      source_kind: "document" as const,
+      source_kinds: ["document"],
+      degree: 10,
+      weighted_degree: 20 - idx,
+      group_id: "grp-dense",
+      tier: 1 as const,
+    }));
+    const denseLinks: Array<{ source: string; target: string; relation: string; weight: number }> = [];
+    for (let i = 0; i < 15 && denseLinks.length < 90; i++) {
+      for (let j = i + 1; j < 15 && denseLinks.length < 90; j++) {
+        denseLinks.push({
+          source: `ent-${i}`,
+          target: `ent-${j}`,
+          relation: "CO_OCCURS",
+          weight: denseLinks.length < 5 ? 3 : 1,
+        });
+      }
+    }
+
+    useGraphGroupsMock.mockReturnValue({
+      data: {
+        groups: [
+          {
+            group_id: "grp-dense",
+            label: "Dense Cluster",
+            size: 15,
+            top_entities: ["Entity 0"],
+            member_ids: members.map((m) => m.id),
+          },
+        ],
+        edges: [],
+        total_entities: 15,
+        total_groups: 1,
+        unconnected_count: 0,
+        cached: true,
+      },
+      isLoading: false,
+      error: null,
+      refetch: vi.fn(),
+    });
+    fetchGraphGroupDetailMock.mockResolvedValue({
+      group_id: "grp-dense",
+      label: "Dense Cluster",
+      size: 15,
+      shown_nodes: 15,
+      truncated: false,
+      nodes: members,
+      links: denseLinks,
+    });
+
+    renderGraphPage();
+    fireEvent.click(screen.getByTestId("canvas-node-grp-dense"));
+
+    const toggleBtn = await screen.findByRole("button", { name: /Edges: Focused \(80\/90\)/i });
+    expect(toggleBtn).toBeTruthy();
+    expect(canvasPropsCapture.latest?.links).toHaveLength(80);
+
+    fireEvent.click(toggleBtn);
+    expect(screen.getByRole("button", { name: /Edges: All \(90\)/i })).toBeTruthy();
+    expect(canvasPropsCapture.latest?.links).toHaveLength(90);
+  });
+
   it("renders empty state when no groups/documents exist yet", () => {
     useGraphGroupsMock.mockReturnValue({
       data: { groups: [], edges: [], total_entities: 0, total_groups: 0, unconnected_count: 0, cached: false },

@@ -1,9 +1,9 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "../components/ui/tabs";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
-import { GraphLink, GraphNode } from "../types/graph";
+import { GraphGroupDetailData, GraphLink, GraphNode } from "../types/graph";
 import { useEntityDetail } from "../lib/api/hooks/useGraph";
 import {
   ArrowRight,
@@ -16,6 +16,8 @@ import {
   MessageSquare,
   Maximize2,
   Minimize2,
+  Search,
+  Users,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -24,6 +26,7 @@ export interface NodeInspectorPanelProps {
   nodes: GraphNode[];
   links: GraphLink[];
   onSelectNode: (nodeId: string) => void;
+  expandedGroup?: GraphGroupDetailData | null;
   onExpandGroup?: (groupId: string) => void;
   onCollapseGroup?: (groupId: string) => void;
   expandedGroupIds?: Set<string>;
@@ -36,6 +39,7 @@ export function NodeInspectorPanel({
   nodes,
   links,
   onSelectNode,
+  expandedGroup = null,
   onExpandGroup,
   onCollapseGroup,
   expandedGroupIds,
@@ -44,6 +48,7 @@ export function NodeInspectorPanel({
 }: NodeInspectorPanelProps) {
   const navigate = useNavigate();
   const [copiedCypher, setCopiedCypher] = useState(false);
+  const [memberFilter, setMemberFilter] = useState("");
 
   const entityId = node?.node_kind === "entity" ? node.id : null;
   const {
@@ -53,6 +58,105 @@ export function NodeInspectorPanel({
   } = useEntityDetail(entityId);
   const chunks = entityDetail?.chunks ?? [];
   const relatedAnswers = entityDetail?.related_answers ?? [];
+
+  const sortedFilteredMembers = useMemo(() => {
+    if (!expandedGroup) return [];
+    const q = memberFilter.trim().toLowerCase();
+    const list = [...expandedGroup.nodes].sort(
+      (a, b) => (b.weighted_degree ?? b.degree ?? 0) - (a.weighted_degree ?? a.degree ?? 0)
+    );
+    if (!q) return list;
+    return list.filter(
+      (m) => m.name.toLowerCase().includes(q) || m.type.toLowerCase().includes(q)
+    );
+  }, [expandedGroup, memberFilter]);
+
+  if (!node && expandedGroup) {
+    return (
+      <div className="h-full flex flex-col bg-zinc-950 border-l border-zinc-800/80 select-none overflow-hidden text-xs">
+        <div className="p-4 border-b border-zinc-800/80 bg-zinc-900/40 flex items-start justify-between gap-3 shrink-0">
+          <div className="space-y-1.5 min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              <h2 className="text-sm font-semibold text-zinc-100 truncate tracking-tight">
+                {expandedGroup.label}
+              </h2>
+              <Badge variant="graph" className="text-[10px] uppercase font-mono">
+                group
+              </Badge>
+            </div>
+            <div className="flex items-center gap-2 text-[11px] text-zinc-400 font-mono tabular-nums">
+              <span>{expandedGroup.shown_nodes} entities shown</span>
+              {expandedGroup.truncated && <span>of {expandedGroup.total_nodes}</span>}
+              <span>·</span>
+              <span>{expandedGroup.links.length} intra-group edges</span>
+            </div>
+          </div>
+
+          {onClose && (
+            <button
+              onClick={onClose}
+              className="p-1 rounded text-zinc-500 hover:text-zinc-200 hover:bg-zinc-800 transition-colors cursor-pointer shrink-0"
+              title="Close Inspector"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          )}
+        </div>
+
+        <div className="p-3 border-b border-zinc-800/70 shrink-0">
+          <div className="relative">
+            <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-zinc-500" />
+            <input
+              type="text"
+              value={memberFilter}
+              onChange={(e) => setMemberFilter(e.target.value)}
+              placeholder={`Filter ${expandedGroup.shown_nodes} members...`}
+              aria-label="Filter group members"
+              className="w-full h-8 pl-8 pr-3 rounded-md bg-zinc-900 border border-zinc-800 text-xs text-zinc-200 placeholder:text-zinc-500 focus:outline-none focus:border-indigo-500/60"
+            />
+          </div>
+        </div>
+
+        <div className="flex-1 overflow-y-auto p-3 space-y-1.5">
+          {sortedFilteredMembers.length === 0 ? (
+            <div className="text-center py-8 text-zinc-500 font-mono text-[11px]">
+              No group members match "{memberFilter}".
+            </div>
+          ) : (
+            sortedFilteredMembers.map((member) => (
+              <button
+                key={member.id}
+                type="button"
+                onClick={() => onSelectNode(member.id)}
+                className="w-full text-left p-2.5 rounded-lg border border-zinc-800/80 bg-zinc-900/40 hover:bg-zinc-800/60 hover:border-indigo-500/40 transition-colors flex items-center justify-between gap-2 cursor-pointer"
+              >
+                <div className="min-w-0">
+                  <div className="text-zinc-100 font-medium truncate">{member.name}</div>
+                  <div className="text-[10px] font-mono text-zinc-500">{member.type}</div>
+                </div>
+                <span className="text-[10px] font-mono text-amber-400 tabular-nums shrink-0">
+                  deg {member.weighted_degree ?? member.degree ?? 0}
+                </span>
+              </button>
+            ))
+          )}
+        </div>
+
+        {onCollapseGroup && (
+          <div className="p-4 border-t border-zinc-800/80 bg-zinc-900/40 shrink-0">
+            <Button
+              size="sm"
+              onClick={() => onCollapseGroup(expandedGroup.group_id)}
+              className="w-full h-8 text-xs bg-indigo-500 hover:bg-indigo-400 text-white font-semibold cursor-pointer"
+            >
+              <Minimize2 className="h-3.5 w-3.5 mr-1.5" />
+              Collapse Group
+            </Button>
+          </div>
+        )}
+      </div>
+    );
+  }
 
   if (!node) {
     return (
@@ -174,6 +278,15 @@ export function NodeInspectorPanel({
             >
               Relations ({outgoing.length + incoming.length})
             </TabsTrigger>
+            {!isGroup && expandedGroup && (
+              <TabsTrigger
+                value="members"
+                className="text-xs data-[state=active]:bg-transparent data-[state=active]:border-b-2 data-[state=active]:border-amber-400 data-[state=active]:text-amber-400 rounded-none px-0 pb-2"
+              >
+                <Users className="h-3 w-3 mr-1" />
+                Members ({expandedGroup.shown_nodes})
+              </TabsTrigger>
+            )}
             {!isGroup && (
               <TabsTrigger
                 value="provenance"
@@ -390,6 +503,45 @@ export function NodeInspectorPanel({
               </div>
             )}
           </TabsContent>
+
+          {/* Tab: Group Members */}
+          {!isGroup && expandedGroup && (
+            <TabsContent value="members" className="space-y-2.5 m-0">
+              <div className="relative">
+                <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-zinc-500" />
+                <input
+                  type="text"
+                  value={memberFilter}
+                  onChange={(e) => setMemberFilter(e.target.value)}
+                  placeholder={`Filter ${expandedGroup.shown_nodes} group members...`}
+                  aria-label="Filter group members"
+                  className="w-full h-8 pl-8 pr-3 rounded-md bg-zinc-900 border border-zinc-800 text-xs text-zinc-200 placeholder:text-zinc-500 focus:outline-none focus:border-indigo-500/60"
+                />
+              </div>
+              <div className="space-y-1.5">
+                {sortedFilteredMembers.map((member) => (
+                  <button
+                    key={member.id}
+                    type="button"
+                    onClick={() => onSelectNode(member.id)}
+                    className={`w-full text-left p-2 rounded border transition-colors flex items-center justify-between gap-2 cursor-pointer ${
+                      member.id === node.id
+                        ? "border-amber-500/50 bg-amber-500/10"
+                        : "border-zinc-800/80 bg-zinc-900/40 hover:bg-zinc-800/60"
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="text-zinc-200 font-medium truncate">{member.name}</div>
+                      <div className="text-[10px] font-mono text-zinc-500">{member.type}</div>
+                    </div>
+                    <span className="text-[10px] font-mono text-amber-400 tabular-nums shrink-0">
+                      deg {member.weighted_degree ?? member.degree ?? 0}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </TabsContent>
+          )}
 
           {/* Tab: Provenance */}
           {!isGroup && (

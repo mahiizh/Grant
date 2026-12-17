@@ -17,6 +17,15 @@ export interface GraphCanvas2DProps {
   zoomToTrigger: number;
   /** Group ID to frame cleanly once a collapsed community expands in place. */
   focusGroupId?: string | null;
+  /** External pan target triggered from GraphMinimap. */
+  panRequest?: { x: number; y: number; seq: number } | null;
+  /** Live world-space viewport bounds for GraphMinimap indicator. */
+  onViewportChange?: (viewport: {
+    centerX: number;
+    centerY: number;
+    widthWorld: number;
+    heightWorld: number;
+  }) => void;
   /** Always render relation labels on edges (e.g. Answer Evidence Inspector). Hovering an edge always reveals its relation label. */
   showEdgeLabels?: boolean;
 }
@@ -71,16 +80,20 @@ export function GraphCanvas2D({
   highlightedPathNodes,
   zoomToTrigger,
   focusGroupId = null,
+  panRequest = null,
+  onViewportChange,
   showEdgeLabels = false,
 }: GraphCanvas2DProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const fgRef = useRef<ForceGraphMethods | undefined>(undefined);
   const lastNodePosRef = useRef<Map<string, { x: number; y: number }>>(new Map());
   const lastGroupPosRef = useRef<Map<string, { x: number; y: number }>>(new Map());
+  const hoverNodeRef = useRef<GraphNode | null>(null);
+  const hoverLinkRef = useRef<GraphLink | null>(null);
+  const hoverNeighborsRef = useRef<Set<string>>(new Set());
+  const labelWidthCacheRef = useRef<Map<string, number>>(new Map());
   const { theme } = useApp();
   const [dimensions, setDimensions] = useState({ width: 800, height: 500 });
-  const [hoverNode, setHoverNode] = useState<GraphNode | null>(null);
-  const [hoverLink, setHoverLink] = useState<GraphLink | null>(null);
   const [hiddenNodeIds, setHiddenNodeIds] = useState<Set<string>>(new Set());
   const [contextMenu, setContextMenu] = useState<{
     node: GraphNode;
@@ -203,20 +216,73 @@ export function GraphCanvas2D({
     return keys;
   }, [activePath]);
 
-  const hoverNeighbors = useMemo(() => {
-    const neighbors = new Set<string>();
-    if (!hoverNode) return neighbors;
-    neighbors.add(hoverNode.id);
-
-    visibleLinks.forEach((l) => {
+  const adjacencyMap = useMemo(() => {
+    const map = new Map<string, Set<string>>();
+    for (const l of visibleLinks) {
       const srcId = typeof l.source === "object" ? (l.source as GraphNode).id : l.source;
       const tgtId = typeof l.target === "object" ? (l.target as GraphNode).id : l.target;
-      if (srcId === hoverNode.id) neighbors.add(tgtId);
-      if (tgtId === hoverNode.id) neighbors.add(srcId);
-    });
+      let srcSet = map.get(srcId);
+      if (!srcSet) {
+        srcSet = new Set();
+        map.set(srcId, srcSet);
+      }
+      srcSet.add(tgtId);
+      let tgtSet = map.get(tgtId);
+      if (!tgtSet) {
+        tgtSet = new Set();
+        map.set(tgtId, tgtSet);
+      }
+      tgtSet.add(srcId);
+    }
+    return map;
+  }, [visibleLinks]);
 
-    return neighbors;
-  }, [hoverNode, visibleLinks]);
+  const isDenseLinkGraph = visibleLinks.length > 60;
+
+  const measureCachedText = useCallback(
+    (ctx: CanvasRenderingContext2D, font: string, text: string) => {
+      const key = `${font}::${text}`;
+      const cached = labelWidthCacheRef.current.get(key);
+      if (cached !== undefined) return cached;
+      const measured = ctx.measureText(text).width;
+      if (labelWidthCacheRef.current.size > 1500) {
+        labelWidthCacheRef.current.clear();
+      }
+      labelWidthCacheRef.current.set(key, measured);
+      return measured;
+    },
+    []
+  );
+
+  const emitCurrentViewport = useCallback(
+    (zoomPayload?: { k?: number; x?: number; y?: number }) => {
+      if (!onViewportChange || !fgRef.current) return;
+      const fg = fgRef.current as unknown as {
+        centerAt?: () => { x?: number; y?: number };
+        zoom?: () => number;
+      };
+      const k =
+        typeof zoomPayload?.k === "number" && zoomPayload.k > 0
+          ? zoomPayload.k
+          : typeof fg.zoom === "function"
+          ? fg.zoom()
+          : 1;
+      const center =
+        typeof zoomPayload?.x === "number" && typeof zoomPayload?.y === "number"
+          ? { x: zoomPayload.x, y: zoomPayload.y }
+          : typeof fg.centerAt === "function"
+          ? fg.centerAt()
+          : { x: 0, y: 0 };
+      if (!k || typeof center?.x !== "number" || typeof center?.y !== "number") return;
+      onViewportChange({
+        centerX: center.x,
+        centerY: center.y,
+        widthWorld: dimensions.width / k,
+        heightWorld: dimensions.height / k,
+      });
+    },
+    [onViewportChange, dimensions.width, dimensions.height]
+  );
 
   const focusNodeIfPositioned = useCallback(
     (nodeId: string | null) => {
@@ -260,26 +326,52 @@ export function GraphCanvas2D({
 
   const handleEngineStop = useCallback(() => {
     if (!fgRef.current) return;
-    if (focusNodeIfPositioned(selectedNodeId)) return;
-    if (focusExpandedGroup(focusGroupId)) return;
-    fgRef.current.zoomToFit(prefersReducedMotion ? 0 : 500, 84);
-  }, [selectedNodeId, focusGroupId, focusNodeIfPositioned, focusExpandedGroup, prefersReducedMotion]);
+    if (!focusNodeIfPositioned(selectedNodeId) && !focusExpandedGroup(focusGroupId)) {
+      fgRef.current.zoomToFit(prefersReducedMotion ? 0 : 500, 84);
+    }
+    if (onViewportChange) {
+      window.setTimeout(() => emitCurrentViewport(), prefersReducedMotion ? 20 : 520);
+    }
+  }, [
+    selectedNodeId,
+    focusGroupId,
+    focusNodeIfPositioned,
+    focusExpandedGroup,
+    prefersReducedMotion,
+    onViewportChange,
+    emitCurrentViewport,
+  ]);
 
   useEffect(() => {
     if (zoomToTrigger > 0 && fgRef.current) {
       fgRef.current.zoomToFit(prefersReducedMotion ? 0 : 500, 84);
+      if (onViewportChange) {
+        window.setTimeout(() => emitCurrentViewport(), prefersReducedMotion ? 20 : 520);
+      }
     }
-  }, [zoomToTrigger, prefersReducedMotion]);
+  }, [zoomToTrigger, prefersReducedMotion, onViewportChange, emitCurrentViewport]);
+
+  useEffect(() => {
+    if (!panRequest || !fgRef.current) return;
+    fgRef.current.centerAt(panRequest.x, panRequest.y, prefersReducedMotion ? 0 : 350);
+    if (onViewportChange) {
+      window.setTimeout(() => emitCurrentViewport(), prefersReducedMotion ? 20 : 380);
+    }
+  }, [panRequest?.seq, prefersReducedMotion, onViewportChange, emitCurrentViewport]);
 
   useEffect(() => {
     const fg = fgRef.current;
     if (!fg || typeof fg.d3Force !== "function") return;
 
     const chargeForce = fg.d3Force("charge") as { strength?: (fn: (n: any) => number) => void } | undefined;
-    chargeForce?.strength?.((n: any) => (n.node_kind === "group" ? -620 : -140));
+    chargeForce?.strength?.((n: any) => (n.node_kind === "group" ? -620 : -165));
 
     const linkForce = fg.d3Force("link") as { distance?: (fn: (l: any) => number) => void } | undefined;
-    linkForce?.distance?.((l: any) => (l.relation === "INTER_GROUP" ? 220 : 80));
+    linkForce?.distance?.((l: any) => {
+      if (l.relation === "INTER_GROUP") return 220;
+      const weight = Number(l.weight ?? l.count ?? 1);
+      return Math.max(90, 175 - Math.min(weight, 10) * 8);
+    });
 
     let simNodes: any[] = [];
     const collideForce = (alpha: number) => {
@@ -395,11 +487,13 @@ export function GraphCanvas2D({
           lastGroupPosRef.current.set(node.id, { x: node.x, y: node.y });
         }
       }
+      const activeHoverNode = hoverNodeRef.current;
+      const activeHoverNeighbors = hoverNeighborsRef.current;
       const isGroup = node.node_kind === "group";
       const isSelected = selectedNodeId === node.id;
-      const isHovered = hoverNode?.id === node.id;
+      const isHovered = activeHoverNode?.id === node.id;
       const isPathNode = highlightedPathNodes.has(node.id);
-      const isDimmed = hoverNode !== null && !hoverNeighbors.has(node.id);
+      const isDimmed = activeHoverNode !== null && !activeHoverNeighbors.has(node.id);
 
       const color = getNodeColor(node);
       const radius = getNodeRadius(node);
@@ -472,11 +566,12 @@ export function GraphCanvas2D({
             : fullLabel;
         const labelScale = isGroup ? Math.max(globalScale, 0.55) : globalScale;
         const fontSize = Math.max((isGroup ? 11.5 : 10) / labelScale, 3);
-        ctx.font = `${isGroup ? "600" : "400"} ${fontSize}px Inter, sans-serif`;
+        const font = `${isGroup ? "600" : "400"} ${fontSize}px Inter, sans-serif`;
+        ctx.font = font;
         ctx.textAlign = "center";
         ctx.textBaseline = "top";
 
-        const textWidth = ctx.measureText(label).width;
+        const textWidth = measureCachedText(ctx, font, label);
         const padding = 2.5 / labelScale;
         const bgY = node.y + radius + 3 / labelScale;
 
@@ -506,7 +601,7 @@ export function GraphCanvas2D({
 
       ctx.restore();
     },
-    [selectedNodeId, hoverNode, hoverNeighbors, highlightedPathNodes, getNodeColor, isLightCanvas]
+    [selectedNodeId, highlightedPathNodes, getNodeColor, isLightCanvas, measureCachedText]
   );
 
   const paintLinkLabel = useCallback(
@@ -518,7 +613,7 @@ export function GraphCanvas2D({
       const srcId = src.id;
       const tgtId = tgt.id;
       const isPathLink = activePathLinkKeys.has(`${srcId}->${tgtId}`);
-      const isHoveredLink = hoverLink === link;
+      const isHoveredLink = hoverLinkRef.current === link;
 
       if (!showEdgeLabels && !isHoveredLink && !isPathLink) return;
 
@@ -534,12 +629,13 @@ export function GraphCanvas2D({
       const midX = (src.x + tgt.x) / 2;
       const midY = (src.y + tgt.y) / 2;
       const fontSize = Math.max(9 / globalScale, 3.2);
+      const font = `600 ${fontSize}px ui-monospace, SFMono-Regular, Menlo, monospace`;
 
       ctx.save();
-      ctx.font = `600 ${fontSize}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+      ctx.font = font;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      const textWidth = ctx.measureText(label).width;
+      const textWidth = measureCachedText(ctx, font, label);
       const padX = 3 / globalScale;
       const padY = 2 / globalScale;
 
@@ -561,7 +657,7 @@ export function GraphCanvas2D({
       ctx.fillText(label, midX, midY);
       ctx.restore();
     },
-    [activePathLinkKeys, hoverLink, showEdgeLabels, isLightCanvas]
+    [activePathLinkKeys, showEdgeLabels, isLightCanvas, measureCachedText]
   );
 
   const getLinkParticles = useCallback(
@@ -580,17 +676,24 @@ export function GraphCanvas2D({
       const tgtId = typeof link.target === "object" ? link.target.id : link.target;
       const isPathLink = activePathLinkKeys.has(`${srcId}->${tgtId}`);
       if (isPathLink) return "#F59E0B";
-      if (hoverLink === link) return "#38BDF8";
+      if (hoverLinkRef.current === link) return "#38BDF8";
 
-      if (hoverNode) {
-        if (hoverNeighbors.has(srcId) && hoverNeighbors.has(tgtId)) {
-          return isLightCanvas ? "rgba(0, 0, 0, 0.6)" : "rgba(255, 255, 255, 0.65)";
+      const activeHoverNode = hoverNodeRef.current;
+      const activeHoverNeighbors = hoverNeighborsRef.current;
+      if (activeHoverNode) {
+        if (activeHoverNeighbors.has(srcId) && activeHoverNeighbors.has(tgtId)) {
+          return isLightCanvas ? "rgba(0, 0, 0, 0.65)" : "rgba(255, 255, 255, 0.68)";
         }
-        return isLightCanvas ? "rgba(0, 0, 0, 0.05)" : "rgba(255, 255, 255, 0.03)";
+        return isLightCanvas ? "rgba(0, 0, 0, 0.04)" : "rgba(255, 255, 255, 0.025)";
       }
 
       if (link.relation === "INTER_GROUP") {
         return isLightCanvas ? "rgba(99, 102, 241, 0.45)" : "rgba(129, 140, 248, 0.48)";
+      }
+
+      const weight = Number(link.weight ?? link.count ?? 1);
+      if (isDenseLinkGraph && weight <= 1 && srcId !== selectedNodeId && tgtId !== selectedNodeId) {
+        return isLightCanvas ? "rgba(100, 116, 139, 0.12)" : "rgba(148, 163, 184, 0.10)";
       }
 
       const tier = link.tier || 1;
@@ -598,7 +701,7 @@ export function GraphCanvas2D({
       if (tier === 2) return isLightCanvas ? "rgba(0, 0, 0, 0.14)" : "rgba(255, 255, 255, 0.18)";
       return isLightCanvas ? "rgba(0, 0, 0, 0.25)" : "rgba(255, 255, 255, 0.35)";
     },
-    [activePathLinkKeys, hoverLink, hoverNode, hoverNeighbors, isLightCanvas]
+    [activePathLinkKeys, isDenseLinkGraph, isLightCanvas, selectedNodeId]
   );
 
   const getLinkWidth = useCallback(
@@ -606,7 +709,7 @@ export function GraphCanvas2D({
       const srcId = typeof link.source === "object" ? link.source.id : link.source;
       const tgtId = typeof link.target === "object" ? link.target.id : link.target;
       if (activePathLinkKeys.has(`${srcId}->${tgtId}`)) return 2.8;
-      if (hoverLink === link) return 2.4;
+      if (hoverLinkRef.current === link) return 2.4;
       if (link.relation === "INTER_GROUP") {
         const w = Number(link.weight ?? link.count ?? 1);
         return Math.min(5.5, 1 + Math.log1p(w) * 1.15);
@@ -616,7 +719,7 @@ export function GraphCanvas2D({
       }
       return link.tier === 1 ? 1.5 : 1.0;
     },
-    [activePathLinkKeys, hoverLink]
+    [activePathLinkKeys]
   );
 
   const getLinkLineDash = useCallback(
@@ -680,8 +783,9 @@ export function GraphCanvas2D({
               fullLabel.length > 36 ? `${fullLabel.slice(0, 35).trimEnd()}…` : fullLabel;
             const labelScale = Math.max(globalScale || 1, 0.55);
             const fontSize = Math.max(11.5 / labelScale, 3);
-            ctx.font = `600 ${fontSize}px Inter, sans-serif`;
-            const textWidth = ctx.measureText(label).width;
+            const font = `600 ${fontSize}px Inter, sans-serif`;
+            ctx.font = font;
+            const textWidth = measureCachedText(ctx, font, label);
             const padding = 4 / labelScale;
             const bgY = node.y + radius + 3 / labelScale;
             ctx.fillRect(
@@ -702,8 +806,31 @@ export function GraphCanvas2D({
         linkDirectionalParticleSpeed={0.006}
         linkDirectionalParticleWidth={3}
         linkDirectionalParticleColor={() => "#FDE68A"}
-        onNodeHover={(node: any) => setHoverNode(node || null)}
-        onLinkHover={(link: any) => setHoverLink(link || null)}
+        onNodeHover={(node: any) => {
+          const next = node || null;
+          if (hoverNodeRef.current?.id === next?.id) return;
+          hoverNodeRef.current = next;
+          const neighbors = new Set<string>();
+          if (next) {
+            neighbors.add(next.id);
+            const adj = adjacencyMap.get(next.id);
+            if (adj) adj.forEach((nId) => neighbors.add(nId));
+          }
+          hoverNeighborsRef.current = neighbors;
+          const fg = fgRef.current as unknown as { zoom?: (k?: number) => number } | undefined;
+          const k = fg?.zoom?.();
+          if (typeof k === "number") fg?.zoom?.(k);
+        }}
+        onLinkHover={(link: any) => {
+          const next = link || null;
+          if (hoverLinkRef.current === next) return;
+          hoverLinkRef.current = next;
+          const fg = fgRef.current as unknown as { zoom?: (k?: number) => number } | undefined;
+          const k = fg?.zoom?.();
+          if (typeof k === "number") fg?.zoom?.(k);
+        }}
+        onZoom={(payload: any) => emitCurrentViewport(payload)}
+        onZoomEnd={(payload: any) => emitCurrentViewport(payload)}
         onNodeClick={(node: any) => {
           if (typeof node?.x === "number" && typeof node?.y === "number") {
             lastNodePosRef.current.set(node.id, { x: node.x, y: node.y });
@@ -722,7 +849,8 @@ export function GraphCanvas2D({
         }}
         onEngineStop={handleEngineStop}
         onRenderFramePre={handleRenderFramePre}
-        cooldownTicks={150}
+        warmupTicks={70}
+        cooldownTicks={80}
         d3VelocityDecay={0.4}
       />
 
