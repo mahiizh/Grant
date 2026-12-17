@@ -595,9 +595,9 @@ class FakeEntityVectorIndex:
         self,
         *,
         name: str,
-        entity_type: str,
-        type_group: str,
-        owner_user_id: str | None,
+        entity_type: str | None = None,
+        type_group: str | None = None,
+        owner_user_id: str | None = None,
         acl_scope: Any | None = None,
         unfiltered: bool = False,
         limit: int = 5,
@@ -610,7 +610,7 @@ class FakeEntityVectorIndex:
             expected_key = scope.scope_key()
         out = []
         for rec in self._entities.values():
-            if rec.get("type_group") != type_group:
+            if type_group is not None and rec.get("type_group") != type_group:
                 continue
             if not unfiltered and rec.get("scope_key") != expected_key:
                 continue

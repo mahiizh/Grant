@@ -73,6 +73,26 @@ This is section B with another set of words.
         assert chunk.chunk_id.startswith("chk_doc_test_001_")
 
 
+def test_chunking_splits_oversized_unheaded_section_with_overlap() -> None:
+    words = [f"word{i}" for i in range(650)]
+    raw_txt = " ".join(words)
+    parsed = parse_markdown(raw_txt, source_path="notes.txt")
+    assert len(parsed.sections) == 1
+
+    chunks = chunk_parsed_document(
+        parsed,
+        source_uri="notes.txt",
+        max_tokens=400,
+        overlap_tokens=60,
+    )
+    assert len(chunks) >= 3
+    assert len({c.chunk_id for c in chunks}) == len(chunks)
+    assert all(c.tokens <= 405 for c in chunks)
+    # Consecutive windows overlap cleanly
+    first_tail = chunks[0].text.split()[-10:]
+    assert all(tok in chunks[1].text.split() for tok in first_tail)
+
+
 def test_entity_relation_extraction() -> None:
     sample_text = (
         "PostgreSQL 16 is owned by the Data Platform Team. "

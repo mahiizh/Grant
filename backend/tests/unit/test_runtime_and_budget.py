@@ -255,6 +255,77 @@ async def test_ask_budget_caps_the_whole_run(monkeypatch: Any) -> None:
 
 
 @pytest.mark.anyio
+async def test_entity_seed_search_falls_back_to_query_vector_for_lowercase_queries() -> None:
+    calls: list[dict[str, Any]] = []
+
+    class QueryVectorFallbackIndex:
+        async def search_similar(self, **kwargs: Any) -> list[dict[str, Any]]:
+            calls.append(kwargs)
+            if kwargs["type_group"] is None and "cryptography" in kwargs["name"].lower():
+                return [
+                    {
+                        "entity_id": "ent_iso_crypto",
+                        "origin": "document",
+                        "verified": True,
+                        "source_doc": "doc_iso_27001",
+                        "_score": 0.78,
+                    },
+                    {
+                        "entity_id": "ent_unbacked_chat",
+                        "origin": "conversation",
+                        "verified": False,
+                        "source_doc": None,
+                        "_score": 0.99,
+                    },
+                ]
+            return []
+
+        async def close(self) -> None:
+            return None
+
+    class FakeSession:
+        async def __aenter__(self) -> "FakeSession":
+            return self
+
+        async def __aexit__(self, *_args: Any) -> None:
+            return None
+
+        async def run(self, _cypher: str, **_kwargs: Any) -> Any:
+            return SimpleNamespace(
+                data=lambda: _async_val(
+                    [
+                        {
+                            "id": "ent_iso_crypto",
+                            "name": "cryptography",
+                            "entity_type": "Control",
+                        }
+                    ]
+                )
+            )
+
+    class FakeDriver:
+        def session(self, **_kwargs: Any) -> FakeSession:
+            return FakeSession()
+
+    async def _async_val(val: Any) -> Any:
+        return val
+
+    retriever = GraphRetriever(driver=FakeDriver(), entity_index=QueryVectorFallbackIndex())  # type: ignore[arg-type]
+    seeds = await retriever.search_entity_seeds(
+        "what controls apply to cryptography?",
+        top_k=5,
+        filter_criteria=RetrievalFilter(owner_user_id="usr_alice_01"),
+    )
+
+    assert len(calls) == 1
+    assert calls[0]["type_group"] is None
+    assert calls[0]["owner_user_id"] == "usr_alice_01"
+    assert [seed["entity_id"] for seed in seeds] == ["ent_iso_crypto"]
+    assert seeds[0]["name"] == "cryptography"
+    assert seeds[0]["entity_type"] == "Control"
+
+
+@pytest.mark.anyio
 async def test_litellm_uses_one_retry_and_thirty_second_timeout(monkeypatch: Any) -> None:
     settings = get_settings()
     monkeypatch.setattr(settings, "APP_ENV", "development")

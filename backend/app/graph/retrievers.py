@@ -302,7 +302,8 @@ class GraphRetriever:
 
         criteria = self._criteria(filter_criteria)
         mentions = EntityRelationExtractor.extract_from_text(query).entities
-        if not mentions:
+        cleaned_query = query.strip()
+        if not mentions and not cleaned_query:
             return []
 
         # An owner-only scope with no owner credential must fail closed to the
@@ -323,6 +324,7 @@ class GraphRetriever:
         threshold = get_settings().ENTITY_SEED_MIN_COSINE
         seeds: list[dict[str, Any]] = []
         seen: set[str] = set()
+        fallback_seed_ids: list[str] = []
         try:
             for mention in mentions[:top_k]:
                 candidates = await index.search_similar(
@@ -348,6 +350,59 @@ class GraphRetriever:
                     seeds.append(seed)
                     if len(seeds) >= top_k:
                         return seeds
+
+            # Fallback: embed the full query directly across all entity type groups
+            # so lowercase or paraphrased questions still resolve entity anchors.
+            if len(seeds) < top_k and cleaned_query:
+                fallback_candidates = await index.search_similar(
+                    name=cleaned_query,
+                    entity_type=None,
+                    type_group=None,
+                    owner_user_id=owner_user_id,
+                    acl_scope=search_scope,
+                    unfiltered=criteria.is_admin,
+                    limit=top_k,
+                    threshold=threshold,
+                )
+                for candidate in fallback_candidates:
+                    entity_id = str(candidate.get("entity_id") or "")
+                    if not entity_id or entity_id in seen:
+                        continue
+                    if not _has_document_backing(candidate):
+                        continue
+                    seen.add(entity_id)
+                    seed = dict(candidate)
+                    if not seed.get("name"):
+                        fallback_seed_ids.append(entity_id)
+                    seed["_seed"] = str(seed.get("name") or cleaned_query)
+                    seeds.append(seed)
+                    if len(seeds) >= top_k:
+                        break
+
+            # Resolve canonical Neo4j names for query-vector fallback hits whose
+            # minimal Qdrant payload omits display names.
+            if fallback_seed_ids and self.driver is not None and hasattr(self.driver, "session"):
+                entity_pred, params = criteria.to_cypher_predicate("e")
+                async with self.driver.session(database=get_settings().NEO4J_DATABASE) as session:
+                    res = await session.run(
+                        f"""
+                        MATCH (e:Entity)
+                        WHERE e.id IN $ids AND {entity_pred}
+                        RETURN e.id AS id, e.name AS name, e.entity_type AS entity_type
+                        """,
+                        ids=fallback_seed_ids,
+                        **params,
+                    )
+                    resolved = {str(row["id"]): row for row in await res.data() if row.get("id")}
+                for seed in seeds:
+                    info = resolved.get(str(seed.get("entity_id") or ""))
+                    if info and info.get("name"):
+                        seed["name"] = str(info["name"])
+                        seed["_seed"] = str(info["name"])
+                        if info.get("entity_type") and not seed.get("entity_type"):
+                            seed["entity_type"] = str(info["entity_type"])
+            for seed in seeds:
+                seed.setdefault("name", cleaned_query)
         finally:
             if owns_index:
                 await index.close()

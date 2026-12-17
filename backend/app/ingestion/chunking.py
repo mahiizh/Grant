@@ -12,12 +12,39 @@ def estimate_tokens(text: str) -> int:
     return max(1, int(len(words) * 1.3))
 
 
+def _split_text_windows(
+    text: str,
+    *,
+    max_tokens: int = 400,
+    overlap_tokens: int = 60,
+) -> list[str]:
+    """Split oversized sections into overlapping token-bounded windows."""
+    cleaned = text.strip()
+    if not cleaned:
+        return []
+    words = cleaned.split()
+    max_words = max(40, int(max_tokens / 1.3))
+    overlap_words = min(max_words // 3, max(0, int(overlap_tokens / 1.3)))
+    if len(words) <= max_words:
+        return [cleaned]
+    step = max(1, max_words - overlap_words)
+    windows: list[str] = []
+    for start in range(0, len(words), step):
+        windows.append(" ".join(words[start : start + max_words]))
+        if start + max_words >= len(words):
+            break
+    return windows
+
+
 def chunk_parsed_document(
     parsed: ParsedDocument,
     source_uri: str,
     acl_scope: ACLScope | None = None,
+    *,
+    max_tokens: int = 400,
+    overlap_tokens: int = 60,
 ) -> list[Chunk]:
-    """Structure-aware chunker converting document sections into typed Domain Chunks."""
+    """Structure-aware chunker converting document sections into token-bounded Domain Chunks."""
     scope = acl_scope or ACLScope.public()
     ingested_at = datetime.now(UTC)
     prov = Provenance.from_document(
@@ -26,36 +53,40 @@ def chunk_parsed_document(
     )
 
     chunks: list[Chunk] = []
+    global_idx = 0
 
-    for idx, section in enumerate(parsed.sections):
-        # Build clean chunk text containing heading context and section body
+    for sec_idx, section in enumerate(parsed.sections):
         section_heading = section.heading.strip()
-        body = section.content.strip()
-
-        # Generate deterministic chunk ID
-        # Format: chk_{doc_id}_{idx}_{hash}
-        chunk_id = generate_chunk_id(
-            doc_id=parsed.doc_id,
-            chunk_index=idx,
-            text_content=body,
+        windows = _split_text_windows(
+            section.content,
+            max_tokens=max_tokens,
+            overlap_tokens=overlap_tokens,
         )
+        for win_idx, body in enumerate(windows):
+            chunk_id = generate_chunk_id(
+                doc_id=parsed.doc_id,
+                chunk_index=global_idx,
+                text_content=body,
+            )
 
-        chunk = Chunk(
-            chunk_id=chunk_id,
-            doc_id=parsed.doc_id,
-            index=idx,
-            text=body,
-            tokens=estimate_tokens(body),
-            acl_scope=scope,
-            ingested_at=ingested_at,
-            provenance=prov,
-            metadata={
-                "heading": section_heading,
-                "level": section.level,
-                "section_index": idx,
-                **parsed.metadata,
-            },
-        )
-        chunks.append(chunk)
+            chunk = Chunk(
+                chunk_id=chunk_id,
+                doc_id=parsed.doc_id,
+                index=global_idx,
+                text=body,
+                tokens=estimate_tokens(body),
+                acl_scope=scope,
+                ingested_at=ingested_at,
+                provenance=prov,
+                metadata={
+                    "heading": section_heading,
+                    "level": section.level,
+                    "section_index": sec_idx,
+                    "sub_chunk_index": win_idx,
+                    **parsed.metadata,
+                },
+            )
+            chunks.append(chunk)
+            global_idx += 1
 
     return chunks

@@ -296,18 +296,21 @@ class EntityVectorIndex:
         self,
         *,
         name: str,
-        entity_type: str,
-        type_group: str,
-        owner_user_id: str | None,
+        entity_type: str | None = None,
+        type_group: str | None = None,
+        owner_user_id: str | None = None,
         acl_scope: ACLScope | None = None,
         unfiltered: bool = False,
         limit: int = 5,
         threshold: float = 0.0,
     ) -> list[dict[str, Any]]:
-        query_vec = await self.embedding_service.aembed_query_dense(f"{name} [{entity_type}]")
-        must: list[models.Condition] = [
-            models.FieldCondition(key="type_group", match=models.MatchValue(value=type_group))
-        ]
+        embed_input = f"{name} [{entity_type}]" if entity_type else name
+        query_vec = await self.embedding_service.aembed_query_dense(embed_input)
+        must: list[models.Condition] = []
+        if type_group:
+            must.append(
+                models.FieldCondition(key="type_group", match=models.MatchValue(value=type_group))
+            )
         if not unfiltered:
             scope = acl_scope or (
                 ACLScope.owner(owner_user_id) if owner_user_id else ACLScope.public()
@@ -317,7 +320,7 @@ class EntityVectorIndex:
                     key="scope_key", match=models.MatchValue(value=scope.scope_key())
                 )
             )
-        flt = models.Filter(must=must)
+        flt = models.Filter(must=must) if must else None
         res = await self.client.query_points(
             collection_name=self.collection_name,
             query=query_vec,
